@@ -2798,6 +2798,9 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
             <button class="select-all-btn" id="rg-select-all-btn" onclick="rg_toggleSelectAll()">SELECT ALL</button>
           </div>
         </div>
+        <input id="rg-roster-search-input" type="text" placeholder="Search players in this tournament…" autocomplete="off" oninput="rg_filterRoster()"
+          style="width:100%;box-sizing:border-box;padding:10px 12px;background:var(--g-surface2);border:1px solid var(--g-border);border-radius:6px;color:var(--g-text);font-family:'IBM Plex Mono',monospace;font-size:12px;outline:none;margin-bottom:10px;"/>
+        <div id="rg-roster-empty" style="display:none;font-family:'IBM Plex Mono',monospace;font-size:11px;color:var(--g-muted,#8aada5);padding:6px 2px 10px;">No players match that search.</div>
         <div class="option-list" id="rg-player-list"></div>
         <div class="btn-row">
           <button class="btn btn-ghost" onclick="rg_goStep(1)">← Back</button>
@@ -7533,11 +7536,16 @@ function rg_populatePlayers() {
 
   const list = document.getElementById('rg-player-list');
   list.innerHTML = '';
+  const rosterSearch = document.getElementById('rg-roster-search-input');
+  if (rosterSearch) rosterSearch.value = '';
+  const rosterEmpty = document.getElementById('rg-roster-empty');
+  if (rosterEmpty) rosterEmpty.style.display = 'none';
   Object.entries(counts)
     .sort((a,b) => b[1] - a[1])
     .forEach(([p, n]) => {
       const item = document.createElement('div');
       item.className = 'check-item' + (rg_SELECTED_PLAYERS.has(p) ? ' checked' : '');
+      item.dataset.name = p;
       item.innerHTML = '<div class="check-box">'+(rg_SELECTED_PLAYERS.has(p)?'\u2713':'')+'</div><span class="check-item-label">'+p+'</span><span class="option-meta">'+n+' battles</span>';
       item.onclick = () => {
         if (rg_SELECTED_PLAYERS.has(p)) { rg_SELECTED_PLAYERS.delete(p); item.classList.remove('checked'); item.querySelector('.check-box').textContent=''; }
@@ -7549,19 +7557,47 @@ function rg_populatePlayers() {
   rg_updateSelectionUI();
 }
 
+// While a search is typed, SELECT ALL acts on the players still showing, not the hidden ones.
+function rg_visibleRosterItems() {
+  return Array.from(document.querySelectorAll('#rg-player-list .check-item')).filter(i => i.style.display !== 'none');
+}
+function rg_rosterQuery() {
+  const el = document.getElementById('rg-roster-search-input');
+  return el ? (el.value || '').trim() : '';
+}
+
+function rg_filterRoster() {
+  const q = rg_rosterQuery().toLowerCase();
+  let shown = 0;
+  document.querySelectorAll('#rg-player-list .check-item').forEach(item => {
+    const match = !q || (item.dataset.name || '').toLowerCase().includes(q);
+    item.style.display = match ? '' : 'none';
+    if (match) shown++;
+  });
+  document.getElementById('rg-roster-empty').style.display = (q && shown === 0) ? 'block' : 'none';
+  rg_updateSelectionUI();
+}
+
 function rg_updateSelectionUI() {
   const n = rg_SELECTED_PLAYERS.size;
   document.getElementById('rg-sel-num').textContent = n;
   document.getElementById('rg-btn-step3-next').disabled = n === 0;
+  const btn = document.getElementById('rg-select-all-btn');
+  if (rg_rosterQuery()) {
+    const vis = rg_visibleRosterItems();
+    const allShown = vis.length > 0 && vis.every(i => rg_SELECTED_PLAYERS.has(i.dataset.name));
+    btn.textContent = allShown ? 'DESELECT SHOWN' : 'SELECT SHOWN';
+    return;
+  }
   const total = document.querySelectorAll('#rg-player-list .check-item').length;
-  document.getElementById('rg-select-all-btn').textContent = n === total ? 'DESELECT ALL' : 'SELECT ALL';
+  btn.textContent = n === total ? 'DESELECT ALL' : 'SELECT ALL';
 }
 
 function rg_toggleSelectAll() {
-  const items = document.querySelectorAll('#rg-player-list .check-item');
-  const allSelected = rg_SELECTED_PLAYERS.size === items.length;
+  const items = rg_visibleRosterItems();
+  const allSelected = items.length > 0 && items.every(i => rg_SELECTED_PLAYERS.has(i.dataset.name));
   items.forEach(item => {
-    const name = item.querySelector('.check-item-label').childNodes[0].textContent.trim();
+    const name = item.dataset.name;
     if (allSelected) { rg_SELECTED_PLAYERS.delete(name); item.classList.remove('checked'); item.querySelector('.check-box').textContent=''; }
     else { rg_SELECTED_PLAYERS.add(name); item.classList.add('checked'); item.querySelector('.check-box').textContent='\u2713'; }
   });
