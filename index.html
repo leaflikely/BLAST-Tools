@@ -2730,6 +2730,20 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-podium .pkStep small{font-size:10px;letter-spacing:1px;text-transform:uppercase;color:var(--dim)}
   #tool-podium .pkStep.on{border-color:var(--acc)} #tool-podium .pkStep.on small{color:var(--acc)}
   #tool-podium .pkStep.skip{opacity:.45}
+  #tool-podium button.danger{color:var(--bad);border-color:#4a2a36}
+  #tool-podium button.danger:hover{border-color:var(--bad)}
+  #tool-podium .pkStep.set span{color:var(--text)}
+  #tool-podium .pkStep:disabled{opacity:.4;cursor:default}
+  /* letter heading inside an A–Z grid (NC BLAST's blade list) */
+  #tool-podium .pkAz{grid-column:1/-1;font-size:11px;font-weight:800;letter-spacing:1.5px;color:var(--dim);margin:6px 0 0}
+  /* ratchet table: row = first number, column = height */
+  #tool-podium .mxRow{display:grid;gap:4px;align-items:center;margin-bottom:4px}
+  #tool-podium .mxHead span{font-size:10px;letter-spacing:1px;color:var(--dim);text-align:center}
+  #tool-podium .mxLabel{font-size:12px;font-weight:800;color:var(--dim);text-align:center}
+  #tool-podium .mxRow .part-btn{min-height:38px;font-size:12px;padding:6px 2px}
+  #tool-podium .mxNone{min-height:38px}
+  /* the CXE badge on a CX main blade */
+  #tool-podium .cxTag{position:absolute;top:3px;right:4px;font-size:8px;font-weight:800;letter-spacing:.08em;color:var(--acc)}
   #tool-podium .pkTools{padding:10px 14px;display:flex;gap:8px;align-items:center}
   #tool-podium .pkBody{overflow-y:auto;padding:0 14px 14px}
   #tool-podium .pkSec{font-size:11px;font-weight:800;letter-spacing:1.5px;text-transform:uppercase;margin:14px 0 6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
@@ -3411,6 +3425,10 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
     <div class="card">
       <h2>Podium players</h2>
       <div class="tabs" id="tabs"></div>
+      <div class="row" style="margin:-2px 0 10px">
+        <button id="resetOne" class="danger">Reset this player</button>
+        <button id="resetAll" class="danger">Reset all 3</button>
+      </div>
       <label>Player name</label>
       <input type="text" id="pName" placeholder="Name shown on the graphic">
 
@@ -14420,19 +14438,24 @@ const TYPE_LABEL = { blade: 'BLADE', ratchet: 'RATCHET', bit: 'BIT' };
 // ======================= NC BLAST parts data (copied from NC BLAST core.js, 2026-11-11d) =======================
 const NCB = {"DEFAULT_PARTS":{"blades":["Wizard Rod","Shark Scale","Cobalt Dragoon","Aero Pegasus","Hover Wyvern","Golem Rock","Meteor Dragoon","Phoenix Wing","Silver Wolf","Clock Mirage","Antler","Arc","Assault","Bear Scratch","Bite Croc","Black Shell","Blast","Blitz","Brave","Break","Brush","Bullet Griffon","Bumper","Bumblebee","Captain America","Charge","Chewbacca","Cobalt Drake","Crimson Garuda","Cutter Shinobi","Dark","Darth Vader","Draciel Shield","Dragoon Storm","Dran Buster","Dran Dagger","Dran Strike","Dran Sword","Dranzer Spiral","Driger S","Dual","Eclipse","Emperor","Erase","Fang","Flame","Flare","Flow","Fort","Fortress","Free","General Grievous","Ghost Circle","Gill Shark","Goat Tackle","Green Goblin","Guard","Hack Viking","Heavy","Hells Chain","Hells Hammer","Hells Scythe","Hunt","Impact Drake","Iron Man","Jaggy","Knight Lance","Knight Mail","Knight Shield","Knuckle","Leon Claw","Leon Crest","Lightning L-Drago","Luke Skywalker","Massive","Megatron","Might","Miles Morales","Moff Gideon","Mosasaurus","Mummy Curse","Obi-Wan Kenobi","Optimus Primal","Optimus Prime","Orochi Cluster","Phoenix Feather","Phoenix Rudder","Ptera Wing","Quetzalcoatlus","Rage","Rampart Aegis","Reaper","Red Hulk","Rhino Horn","Ridge Triceratops","Ring Aether","Rock Leone","Round","Samurai Calibur","Samurai Saber","Samurai Steel","Scorpio Spear","Shadow Shinobi","Shark Edge","Shelter Drake","Shinobi Knife","Slash","Soundwave","Sphinx Cowl","Spider-Man","Spinosaurus","Standard","Starscream","Storm Pegasus","Storm Spriggan","Storm Trooper","Stun Medusa","Suppress Superion","T.Rex","Thanos","The Mandalorian","Tricera Press","Turn","Tusk Mammoth","Tyranno Beat","Tyranno Roar","Unicorn Sting","Valor Bison","Valkyrie","Venom","Vertical","Victory Valkyrie","Viper Tail","Volt","Weiss Tiger","Whale Wave","Wheel","Wizard Arrow","Wriggle","Wyvern Gale","Xeno Xcalibur","Yell Kong","Zillion"],"ratchets":["1-60","3-60","9-60","7-60","5-60","1-70","1-50","7-70","7-55","8-70","0-60","0-70","0-80","1-80","2-60","2-70","2-80","3-70","3-80","3-85","4-50","4-55","4-60","4-70","4-80","5-50","5-70","5-80","6-60","6-70","6-80","7-80","9-65","9-70","9-80","M-85","Operate","Turbo"],"bits":["Elevate","Rush","Low Rush","Free Ball","Hexa","Low Orb","Kick","Level","Ball","Jolt","Accel","Bound Spike","Cyclone","Disk Ball","Disk Spike","Dot","Flat","Free Flat","Gear Ball","Gear Flat","Gear Needle","Gear Point","Gear Rush","Glide","High Needle","High Taper","Ignition","Low Flat","Merge","Narrow","Needle","Orb","Point","Quake","Rubber Accel","Spike","Taper","Trans Kick","Trans Point","Under Flat","Under Needle","Unite","Vortex","Wall Ball","Wall Wedge","Wedge","Yielding","Zap"]},"CROSSOVER_BLADES":["Bumblebee","Captain America","Chewbacca","Darth Vader","Draciel Shield","Dragoon Storm","Dranzer Spiral","Driger S","General Grievous","Green Goblin","Iron Man","Lightning L-Drago","Luke Skywalker","Megatron","Miles Morales","Moff Gideon","Mosasaurus","Obi-Wan Kenobi","Optimus Primal","Optimus Prime","Quetzalcoatlus","Red Hulk","Rock Leone","Soundwave","Spider-Man","Spinosaurus","Starscream","Storm Pegasus","Storm Spriggan","Storm Trooper","T.Rex","Thanos","The Mandalorian","Venom","Victory Valkyrie","Xeno Xcalibur"],"CX_CHIPS":["Standard","Emperor","Valkyrie"],"CX_BLADES":["Blast","Arc","Antler","Brave","Brush","Dark","Eclipse","Fang","Flare","Flame","Fort","Hunt","Might","Reaper","Volt","Wriggle"],"CXE_BLADES":["Blitz","Fortress","Rage"],"CXE_OVER_BLADES":["Break","Guard","Flow"],"CX_ASSISTS":["Slash","Round","Bumper","Turn","Charge","Jaggy","Assault","Wheel","Massive","Dual","Free","Heavy","Zillion","Knuckle","Vertical","Erase"],"CX_ASSIST_TOP5":["Heavy","Wheel","Slash","Free","Dual"],"QUICK_COMBOS":[{"blade":"Wizard Rod","ratchet":"1-60","bit":"Hexa"},{"blade":"Shark Scale","ratchet":"3-60","bit":"Narrow"},{"blade":"Cobalt Dragoon","ratchet":"9-60","bit":"Elevate"},{"blade":"Glory Valkyrie","ratchet":"","bit":"Kick"},{"blade":"Meteor Dragoon","ratchet":"9-60","bit":"Elevate"},{"blade":"Wizard Rod","ratchet":"9-60","bit":"Free Ball"},{"blade":"Shark Scale","ratchet":"7-60","bit":"Low Rush"},{"blade":"Aero Pegasus","ratchet":"1-60","bit":"Rush"},{"blade":"Suppress Superion","ratchet":"7-60","bit":"Kick"},{"blade":"Meteor Dragoon","ratchet":"7-60","bit":"Level"}],"TOP10":{"blades":["Wizard Rod","Shark Scale","Cobalt Dragoon","Aero Pegasus","Meteor Dragoon","Suppress Superion","Dran Strike","Hover Wyvern","Glory Valkyrie","Bullet Griffon","Golem Rock","Ring Aether","Silver Wolf","Phoenix Wing","Clock Mirage"],"ratchets":["1-50","1-60","1-70","3-60","3-70","5-50","5-60","7-60","7-70","9-60"],"bits":["Hexa","Rush","Elevate","Low Rush","Free Ball","Narrow","Kick","Level","Low Orb","Orb"]},"BLADE_COLORS":{"Wizard Rod":"#EAB308","Shark Scale":"#7C3AED","Cobalt Dragoon":"#1E40AF","Aero Pegasus":"#0D9488","Meteor Dragoon":"#A855F7","Suppress Superion":"#A16207","Dran Strike":"#2563EB","Hover Wyvern":"#16A34A","Glory Valkyrie":"#1E3A8A","Bullet Griffon":"#991B1B","Golem Rock":"#EA580C","Ring Aether":"#FDE047","Silver Wolf":"#64748B","Phoenix Wing":"#DC2626","Clock Mirage":"#EC4899"},"UXE_BLADES":["Bullet Griffon","Cutter Shinobi","Rampart Aegis","Valor Bison","Glory Valkyrie","Hells Nether"],"NO_BIT_RATCHETS":["Turbo","Operate"]};
 const uniq = (...lists) => [...new Set([].concat(...lists))];
-// CX pieces. The extra names come from NC BLAST's CX reference pictures (judge-match.js).
+// CX pieces — exactly the lists NC BLAST builds its CX picker from (judge-match.js `lists.cx`).
+// An earlier version added names taken from reference pictures (Delta, Hurricane, Tread, Whip,
+// Outer, Peak, Tough, Gravity, Odd, Quell). None of those are parts in NC BLAST, so they are gone.
 const CXL = {
   plain: 'Standard', // the Standard lock chip is left out of a CX blade's name
   chips: NCB.CX_CHIPS,
   blades: uniq(NCB.CX_BLADES),
-  cxe: uniq(NCB.CXE_BLADES, ['Delta', 'Hurricane', 'Tread', 'Whip']),
-  overs: uniq(NCB.CXE_OVER_BLADES, ['Outer', 'Peak', 'Tough']),
-  assists: uniq(NCB.CX_ASSISTS, ['Gravity', 'Odd', 'Quell']),
+  cxe: uniq(NCB.CXE_BLADES),
+  overs: uniq(NCB.CXE_OVER_BLADES),
+  assists: uniq(NCB.CX_ASSISTS),
   popAssists: NCB.CX_ASSIST_TOP5,
 };
 const NOT_STANDARD = new Set([...NCB.CROSSOVER_BLADES, ...CXL.chips, ...CXL.blades, ...CXL.cxe, ...CXL.overs, ...CXL.assists]);
 const LISTS = {
-  blade: NCB.DEFAULT_PARTS.blades.filter(n => !NOT_STANDARD.has(n)),
+  // NC BLAST folds every CX part into its blade list and then hides the pieces that are not whole
+  // blades (chips, CX/CXE mains, over blades, assists). UXE blades are NOT hidden, which is how
+  // Glory Valkyrie and Hells Nether reach its picker even though DEFAULT_PARTS.blades lacks them.
+  blade: uniq(NCB.DEFAULT_PARTS.blades, NCB.UXE_BLADES).filter(n => !NOT_STANDARD.has(n)),
   crossover: NCB.CROSSOVER_BLADES,
   ratchet: NCB.DEFAULT_PARTS.ratchets,
   bit: NCB.DEFAULT_PARTS.bits,
@@ -15525,36 +15548,123 @@ function renderPicker() {
   }
 
   if (kind === 'blade') {
-    // Quick Combos fill all three parts in one tap.
-    add(section('Quick Combos', color, NCB.QUICK_COMBOS, (qc) => {
-      const qq = { blade: qc.blade || '', ratchet: qc.ratchet || '', bit: qc.bit || '' };
-      const clash = ['blade', 'ratchet', 'bit'].map(k => qq[k] ? takenIn(k, qq[k]) : -1).find(v => v >= 0);
-      return partButton(qq.blade, {
-        sub: [qq.ratchet, qq.bit].filter(Boolean).join(' · '), color: NCB.BLADE_COLORS[qq.blade],
-        taken: clash === undefined ? -1 : clash,
-        onPick: () => { pk.draft = Object.assign(blankCombo(), qq, { colors: pk.draft.colors || {} }); savePicker(); },
-      });
-    }, 'qc'));
-    // segments
+    // The blade-type switcher sits above the list, as it does in NC BLAST.
     const segs = document.createElement('div'); segs.className = 'segs';
     [['std', 'Standard'], ['cx', 'CX'], ['xover', 'Crossover']].forEach(([k, l]) => {
       const b = document.createElement('button'); b.type = 'button'; b.textContent = l; b.className = pk.seg === k ? 'on' : '';
-      b.onclick = () => { pk.seg = k; renderPicker(); };
+      b.onclick = () => { pk.seg = k; pk.cx = { step: 'chip', chip: '', blade: '', over: '', assist: '' }; renderPicker(); };
       segs.appendChild(b);
     });
     body.appendChild(segs);
     if (pk.seg === 'std') {
-      add(section('Popular', color, POPULAR.blade, btnFor('blade')));
-      add(section('All blades A–Z', 'var(--dim)', LISTS.blade.filter(n => !POPULAR.blade.includes(n)).sort((a, b) => a.localeCompare(b)), btnFor('blade')));
+      // Quick combos fill all three parts in one tap. NC BLAST shows them only on Standard,
+      // so the CX and Crossover lists stay clean.
+      add(section('Quick combos · fills all 3 parts', color, NCB.QUICK_COMBOS, (qc) => {
+        const qq = { blade: qc.blade || '', ratchet: qc.ratchet || '', bit: qc.bit || '' };
+        const clash = ['blade', 'ratchet', 'bit'].map(k => qq[k] ? takenIn(k, qq[k]) : -1).find(v => v >= 0);
+        return partButton(qq.blade, {
+          sub: [qq.ratchet, qq.bit].filter(Boolean).join(' · '), color: NCB.BLADE_COLORS[qq.blade],
+          taken: clash === undefined ? -1 : clash,
+          onPick: () => { pk.draft = Object.assign(blankCombo(), qq, { colors: pk.draft.colors || {} }); savePicker(); },
+        });
+      }, 'qc'));
+      // The same two lists NC BLAST shows, in the same order. The A–Z list is the whole list with
+      // letter headings — popular blades stay in it rather than being filtered out.
+      add(section('Popular blades', color, POPULAR.blade, btnFor('blade')));
+      add(azSection('All blades, A to Z', 'var(--dim)', LISTS.blade, btnFor('blade')));
     } else if (pk.seg === 'xover') {
-      add(section('Crossover blades', color, [...LISTS.crossover].sort((a, b) => a.localeCompare(b)), btnFor('blade')));
+      add(section('Crossover blades, A to Z', color, byName(LISTS.crossover), btnFor('blade')));
     } else {
       renderCx(body);
     }
     return;
   }
-  add(section('Popular', color, POPULAR[kind], btnFor(kind)));
-  add(section(`All ${kind === 'ratchet' ? 'ratchets' : 'bits'}`, 'var(--dim)', LISTS[kind].filter(n => !POPULAR[kind].includes(n)), btnFor(kind)));
+  if (kind === 'ratchet') {
+    // One-tap finishes for the blade already chosen, the way NC BLAST pins them above the list.
+    const seen = {}, sugs = [];
+    NCB.QUICK_COMBOS.forEach(x => {
+      if (x.blade !== d.blade || !x.ratchet) return;
+      const key = x.ratchet + '|' + (x.bit || '');
+      if (seen[key]) return;
+      seen[key] = true;
+      sugs.push(x);
+    });
+    add(section(`One tap: finish ${d.blade}`, color, sugs, (x) => {
+      const clash = [['ratchet', x.ratchet], ['bit', x.bit]].map(([k, v]) => v ? takenIn(k, v) : -1).find(v => v >= 0);
+      const builtInBit = NO_BIT.has(x.ratchet);
+      return partButton(x.ratchet, {
+        sub: (x.bit && !builtInBit) ? x.bit : '', taken: clash === undefined ? -1 : clash,
+        onPick: () => {
+          pickPart('ratchet', x.ratchet);
+          if (x.bit && !builtInBit && pk) { pickPart('bit', x.bit); }
+        },
+      });
+    }, 'qc'));
+    add(section('Popular ratchets', color, POPULAR.ratchet, btnFor('ratchet')));
+    ratchetMatrix(body, btnFor('ratchet'));
+    return;
+  }
+  add(section('Popular bits', color, POPULAR.bit, btnFor('bit')));
+  add(section('All bits, A to Z', 'var(--dim)', byName(LISTS.bit), btnFor('bit')));
+}
+
+const byName = (list) => [...list].sort((a, b) => a.localeCompare(b));
+
+// A–Z list with a letter heading before each new first letter, as NC BLAST's blade list has.
+function azSection(title, color, list, mk) {
+  const items = byName(list);
+  if (!items.length) return null;
+  const f = document.createDocumentFragment();
+  const h = document.createElement('div'); h.className = 'pkSec'; h.textContent = title; h.style.color = color || 'var(--dim)';
+  const g = document.createElement('div'); g.className = 'pkGrid';
+  let last = '';
+  items.forEach(n => {
+    const letter = n.charAt(0).toUpperCase();
+    if (letter !== last) {
+      const hd = document.createElement('div'); hd.className = 'pkAz'; hd.textContent = letter;
+      g.appendChild(hd);
+      last = letter;
+    }
+    g.appendChild(mk(n));
+  });
+  f.appendChild(h); f.appendChild(g);
+  return f;
+}
+
+// Every ratchet as a table — row = first number, column = height — the way NC BLAST lays them out.
+// Built from the list, so a new size appears on its own. Anything that is not <char>-<2 digits>
+// (Operate, Turbo) goes under "Other".
+function ratchetMatrix(body, mk) {
+  const map = {}, heights = [], rest = [];
+  LISTS.ratchet.forEach(r => {
+    const m = /^([0-9A-Z])-(\d\d)$/.exec(r);
+    if (!m) { rest.push(r); return; }
+    (map[m[1]] = map[m[1]] || {})[m[2]] = r;
+    if (!heights.includes(m[2])) heights.push(m[2]);
+  });
+  heights.sort();
+  const rows = Object.keys(map).sort((x, y) => (/\d/.test(x) ? 0 : 1) - (/\d/.test(y) ? 0 : 1) || x.localeCompare(y));
+  const cols = `22px repeat(${heights.length}, minmax(0, 1fr))`;
+  const head = document.createElement('div'); head.className = 'pkSec'; head.style.color = 'var(--dim)';
+  head.textContent = 'All ratchets · row = first number, column = height';
+  body.appendChild(head);
+  const hr = document.createElement('div'); hr.className = 'mxRow mxHead'; hr.style.gridTemplateColumns = cols;
+  hr.appendChild(document.createElement('span'));
+  heights.forEach(x => { const s = document.createElement('span'); s.textContent = x; hr.appendChild(s); });
+  body.appendChild(hr);
+  rows.forEach(k => {
+    const r = document.createElement('div'); r.className = 'mxRow'; r.style.gridTemplateColumns = cols;
+    const lab = document.createElement('span'); lab.className = 'mxLabel'; lab.textContent = k; r.appendChild(lab);
+    heights.forEach(x => {
+      if (map[k][x]) r.appendChild(mk(map[k][x]));
+      else { const n = document.createElement('span'); n.className = 'mxNone'; r.appendChild(n); }
+    });
+    body.appendChild(r);
+  });
+  if (rest.length) {
+    const s = section('Other', 'var(--dim)', rest, mk);
+    if (s) body.appendChild(s);
+  }
 }
 // One tap vs. double tap on the same element. The single action waits a moment so a double tap doesn't also run it.
 function tapOrDouble(el, onSingle, onDouble) {
@@ -15647,40 +15757,59 @@ function renderColors(body) {
   row.appendChild(wb); row.appendChild(ub);
   body.appendChild(row); body.appendChild(msg);
 }
+// The CX steps, following NC BLAST's own CX picker: a crumb per piece, then one list for the
+// step you are on. Chip → main blade → (over blade, only for a CXE main) → assist blade.
 function renderCx(body) {
   const x = pk.cx;
   const isCxe = x.blade && CXL.cxe.includes(x.blade);
   const steps = ['chip', 'blade'].concat(isCxe ? ['over'] : [], ['assist']);
-  const label = { chip: 'Lock chip', blade: 'Main blade', over: 'Over blade', assist: 'Assist blade' };
+  const idx = Math.max(0, steps.indexOf(x.step)), step = steps[idx];
+  // Four pieces leave less room per crumb, so they get the short names, as in NC BLAST.
+  const four = steps.length > 3;
+  const label = four
+    ? { chip: 'Chip', blade: 'Main', over: 'Over', assist: 'Assist' }
+    : { chip: 'Lock chip', blade: 'Main blade', assist: 'Assist blade' };
+  const title = { chip: 'pick the lock chip', blade: 'pick the main blade', over: 'pick the over blade', assist: 'pick the assist blade' };
   const bar = document.createElement('div'); bar.className = 'pkSteps'; bar.style.padding = '10px 0 0';
-  steps.forEach(st => {
+  steps.forEach((st, i) => {
+    const cur = st === step, val = x[st];
     const b = document.createElement('button');
-    b.className = 'pkStep' + (x.step === st ? ' on' : '');
+    b.className = 'pkStep' + (cur ? ' on' : '') + (val ? ' set' : '');
     b.innerHTML = `<small>${label[st]}</small><span></span>`;
-    b.querySelector('span').textContent = x[st] || '—';
+    b.querySelector('span').textContent = val || (cur ? 'Pick now' : 'Later');
+    b.disabled = !(cur || !!val || i < idx);   // a step you have not reached yet is not clickable
     b.onclick = () => { pk.cx.step = st; renderPicker(); };
     bar.appendChild(b);
   });
   body.appendChild(bar);
-  const add = (n) => { if (n) body.appendChild(n); };
+  const stepLine = document.createElement('div');
+  stepLine.className = 'pkSec'; stepLine.style.color = 'var(--dim)';
+  stepLine.textContent = `Step ${idx + 1} of ${steps.length}: ${title[step]}`;
+  body.appendChild(stepLine);
+
   const kindOf = { chip: 'chip', blade: 'main', over: 'over', assist: 'assist' };
-  const mk = (st, prefix) => (name) => {
-    const tile = prefix ? { cx: (st === 'blade' && CXL.cxe.includes(name)) ? 'MetalBlade' : prefix, name } : null;
-    return partButton(name, {
-      sel: x[st] === name, taken: takenIn(kindOf[st], name), img: tile ? cxImg(tile) : null,
-      onPick: () => pickCx(st, name),
+  const grid = document.createElement('div'); grid.className = 'pkGrid';
+  // [name, tag, picture-folder]. NC BLAST shows CX and CXE mains in one list, CXE ones badged.
+  let opts;
+  if (step === 'chip') opts = CXL.chips.map(n => [n, '', '']);   // no lock-chip pictures exist
+  else if (step === 'blade') opts = byName(CXL.blades).map(n => [n, '', 'MainBlade'])
+    .concat(byName(CXL.cxe).map(n => [n, 'CXE', 'MetalBlade']));
+  else if (step === 'over') opts = CXL.overs.map(n => [n, '', 'OverBlade']);
+  else opts = CXL.popAssists.filter(n => CXL.assists.includes(n))
+    .concat(byName(CXL.assists.filter(n => !CXL.popAssists.includes(n)))).map(n => [n, '', 'AssistBlade']);
+
+  opts.forEach(([n, tag, folder]) => {
+    const b = partButton(n, {
+      sel: x[step] === n, taken: takenIn(kindOf[step], n),
+      img: folder ? cxImg({ cx: folder, name: n }) : null,
+      onPick: () => pickCx(step, n),
     });
-  };
-  if (x.step === 'chip') add(section('Lock chip', '#7C3AED', CXL.chips, mk('chip')));
-  if (x.step === 'blade') {
-    add(section('CX main blades', '#0F766E', CXL.blades, mk('blade', 'MainBlade')));
-    add(section('CXE main blades', '#7C3AED', CXL.cxe, mk('blade', 'MetalBlade')));
-  }
-  if (x.step === 'over') add(section('Over blades', '#7C3AED', CXL.overs, mk('over', 'OverBlade')));
-  if (x.step === 'assist') {
-    add(section('Popular assists', '#0F766E', CXL.popAssists, mk('assist', 'AssistBlade')));
-    add(section('All assists', 'var(--dim)', CXL.assists.filter(n => !CXL.popAssists.includes(n)), mk('assist', 'AssistBlade')));
-  }
+    if (tag && takenIn(kindOf[step], n) < 0) {
+      const t = document.createElement('span'); t.className = 'cxTag'; t.textContent = tag; b.appendChild(t);
+    }
+    grid.appendChild(b);
+  });
+  body.appendChild(grid);
 }
 $('pkSearch').oninput = (e) => { if (pk) { pk.q = e.target.value; renderPicker(); } };
 $('pkClose').onclick = closePicker;
@@ -15831,6 +15960,28 @@ $('photoClear').onclick = async () => {
   refreshPhoto(); scheduleRender();
 };
 $('pNoPhoto').onchange = (e) => { state.players[slot].noPhoto = e.target.checked; save(); scheduleRender(); };
+
+// ── RESET ─────────────────────────────────────────────────────────────────────
+// Clears one podium player back to empty: name, quote, Discord id, all three combos, and the
+// photo and avatar held for that slot. The event details, the logo and the saved part pictures
+// are left alone, since those carry across every player at the same event.
+async function resetPlayer(i) {
+  state.players[i] = blankPlayer();
+  save();
+  await Promise.all([removeImage(photoKey(i)), removeImage(avatarKey(i))]);
+  selectSlot(slot);   // repaint the panel for whichever slot is on screen
+  scheduleRender();
+}
+$('resetOne').onclick = async () => {
+  const who = state.players[slot].name || PLACES[slot].short + ' place';
+  if (!confirm(`Clear ${who}? Their name, quote, combos and pictures go back to empty. The event details stay.`)) return;
+  await resetPlayer(slot);
+};
+$('resetAll').onclick = async () => {
+  if (!confirm('Clear all 3 podium players? Their names, quotes, combos and pictures go back to empty. The event details stay.')) return;
+  for (let i = 0; i < 3; i++) await resetPlayer(i);
+  selectSlot(0);
+};
 
 function selectSlot(i) {
   slot = i;
