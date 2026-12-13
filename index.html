@@ -3405,9 +3405,14 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
           <div class="row" style="margin-top:8px"><button id="pgFill" class="primary">Fill podium from this event</button></div>
         </div>
         <div class="status" id="pgFillStatus"></div>
-        <label id="pgSlidesBox" hidden style="display:flex;gap:6px;align-items:center;font-weight:normal;margin-top:8px">
-          <input type="checkbox" id="pgSlides" checked> Add the event data slides (by the numbers, the meta, how battles ended)
-        </label>
+        <div id="pgSlidesBox" hidden style="margin-top:10px">
+          <label>What goes in this post?</label>
+          <select id="pgMode" style="width:100%;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit">
+            <option value="podium">Podium only — 3 slides</option>
+            <option value="both">Podium + event report — 6 slides</option>
+            <option value="stats">Event report only — 3 slides</option>
+          </select>
+        </div>
       </div>
       <label>Event name</label>
       <input type="text" id="event" placeholder="e.g. NCBL Monthly #12">
@@ -14555,6 +14560,10 @@ let state = {
 try {
   const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
   if (saved && Array.isArray(saved.players)) state = Object.assign(state, saved);
+  // Settings saved before spec v4: the data-slides tick becomes a post mode, and the old
+  // TikTok choice has nowhere to go now that there is one size.
+  if (state.postMode === undefined && state.dataSlides !== undefined) state.postMode = state.dataSlides === false ? 'podium' : 'both';
+  delete state.dataSlides; delete state.format;
 } catch (e) { /* ignore bad saved data */ }
 let slot = 0;
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} };
@@ -15004,26 +15013,42 @@ let previewHits = []; // where each part picture is drawn on the big preview: { 
 // opts.exporting: leave out combos that aren't built and anything that is only a preview hint
 
 // ======================= event-data slides =======================
-// Three extra slides for events the league recorded data for. They carry the league's teal
-// rather than a place colour, so a reader can tell at a glance that the podium is over and
-// the event report has started.
-const TEAL = { hex: '#2EA89D', rgb: '46,168,157' };
+// Three extra slides for events the league recorded data for.
+// They carry gold, the league colour (spec v4 §1).
 const DATA_KEYS = ['numbers', 'meta', 'ends'];
 const DATA_TITLE = { numbers: 'BY THE NUMBERS', meta: 'THE META', ends: 'HOW BATTLES ENDED' };
 
 const dataEventName = () => (state.dataEvent || '').trim();
-function dataSlidesOn() { return state.dataSlides !== false && !!pgStatsFor(dataEventName()); }
-function slideCount() { return 3 + (dataSlidesOn() ? DATA_KEYS.length : 0); }
-function dataKindAt(i) { return (i >= 3 && dataSlidesOn()) ? DATA_KEYS[i - 3] : null; }
+const statsAvailable = () => !!pgStatsFor(dataEventName());
 
-// The footer points at whatever comes next, in that slide's colour; the last slide asks for the follow.
+// What goes in this post (spec v4 footer table): the three podium slides, the three event-report
+// slides, or both. A mode that needs stats falls back to the podium when the event has none.
+function postMode() {
+  const m = state.postMode || 'both';
+  if ((m === 'both' || m === 'stats') && !statsAvailable()) return 'podium';
+  return (m === 'podium' || m === 'stats') ? m : 'both';
+}
+// The post, in order. Each entry is either a podium slot or one event-report slide.
+function slideList() {
+  const m = postMode(), out = [];
+  if (m !== 'stats') for (let i = 0; i < 3; i++) out.push({ kind: 'podium', i });
+  if (m !== 'podium') DATA_KEYS.forEach(key => out.push({ kind: 'data', key }));
+  return out;
+}
+function slideCount() { return slideList().length; }
+function slideAt(i) { return slideList()[i] || null; }
+function dataKindAt(i) { const s = slideAt(i); return s && s.kind === 'data' ? s.key : null; }
+// Gold is the league colour and 1st place's colour, and spec v4 gives it to every stat slide.
+const GOLD = ACCENT[0];
+const slideAccent = (s) => (s && s.kind === 'podium') ? ACCENT[s.i] : GOLD;
+const slideLabel = (s) => (s && s.kind === 'podium') ? PLACES[s.i].short : DATA_TITLE[s.key];
+
+// Each slide points at the next one, in the next one's colour; the last asks for the follow.
 function footerFor(i) {
-  const last = slideCount() - 1;
-  if (i === last) return { text: 'FOLLOW FOR THE NEXT EVENT', hex: (i >= 3 ? TEAL : ACCENT[2]).hex };
-  if (i === 0) return { text: '2ND →', hex: ACCENT[1].hex };
-  if (i === 1) return { text: '3RD →', hex: ACCENT[2].hex };
-  if (i === 2) return { text: 'EVENT STATS →', hex: TEAL.hex };
-  return { text: DATA_TITLE[DATA_KEYS[i - 2]] + ' →', hex: TEAL.hex };
+  const list = slideList();
+  if (i >= list.length - 1) return { text: 'FOLLOW FOR THE NEXT EVENT', hex: slideAccent(list[i]).hex };
+  const next = list[i + 1];
+  return { text: slideLabel(next) + ' →', hex: slideAccent(next).hex };
 }
 
 function drawFooterLine(ctx, F, i) {
@@ -15035,9 +15060,9 @@ function drawFooterLine(ctx, F, i) {
 
 // A label above a value, the shape every stat on these slides uses.
 function statCard(ctx, x, y, w, h, label, value, sub) {
-  rr(ctx, x, y, w, h, 14); ctx.fillStyle = rgba(TEAL, 0.09); ctx.fill();
-  rr(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 13.5); ctx.strokeStyle = rgba(TEAL, 0.3); ctx.lineWidth = 1; ctx.stroke();
-  setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+  rr(ctx, x, y, w, h, 14); ctx.fillStyle = rgba(GOLD, 0.09); ctx.fill();
+  rr(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 13.5); ctx.strokeStyle = rgba(GOLD, 0.3); ctx.lineWidth = 1; ctx.stroke();
+  setFont(ctx, 700, 15, BC); ctx.fillStyle = GOLD.hex;
   drawT(ctx, label, x + 18, baseline(ctx, y + 16, 18), 2.4);
   // The value sits in the middle of whatever room is left between the label and the sub-line,
   // so a tall card does not look hollow.
@@ -15052,11 +15077,11 @@ function statCard(ctx, x, y, w, h, label, value, sub) {
   }
 }
 
-async function renderDataSlide(canvas, F, kind, opts) {
+async function renderDataSlide(canvas, F, kind, si, opts) {
   const W = F.W, H = F.H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  const A = TEAL, st = pgStatsFor(dataEventName());
+  const A = GOLD, st = pgStatsFor(dataEventName());
   ctx.save(); ctx.textBaseline = 'alphabetic';
 
   // background, glow and rings, exactly as the podium slides build them
@@ -15078,7 +15103,7 @@ async function renderDataSlide(canvas, F, kind, opts) {
 
   // section heading
   let y = headerTop + 200 + (34);
-  setFont(ctx, 700, 16, BC); ctx.fillStyle = TEAL.hex;
+  setFont(ctx, 700, 16, BC); ctx.fillStyle = GOLD.hex;
   drawT(ctx, 'EVENT REPORT', COL_LEFT, baseline(ctx, y, 18), 3.4);
   y += 24;
   setFont(ctx, 800, 76, BC); ctx.fillStyle = '#FFFFFF';
@@ -15104,7 +15129,7 @@ async function renderDataSlide(canvas, F, kind, opts) {
     });
     y += ch * 2 + gap * 2;
     // a quieter second row: what a typical player's event looked like
-    setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+    setFont(ctx, 700, 15, BC); ctx.fillStyle = GOLD.hex;
     drawT(ctx, 'THE TYPICAL PLAYER', COL_LEFT, baseline(ctx, y, 18), 2.4);
     y += 26;
     const line = [`${st.avgBattles} battles`, `${st.medWinPct.toFixed(1)}% wins`,
@@ -15129,11 +15154,11 @@ async function renderDataSlide(canvas, F, kind, opts) {
       : 132;
     for (let k = 0; k < rows.length; k++) {
       const c = rows[k], ry = y + k * (rh + gap);
-      rr(ctx, COL_LEFT, ry, CW, rh, 16); ctx.fillStyle = rgba(TEAL, k === 0 ? 0.14 : 0.07); ctx.fill();
+      rr(ctx, COL_LEFT, ry, CW, rh, 16); ctx.fillStyle = rgba(GOLD, k === 0 ? 0.14 : 0.07); ctx.fill();
       rr(ctx, COL_LEFT + 0.5, ry + 0.5, CW - 1, rh - 1, 15.5);
-      ctx.strokeStyle = rgba(TEAL, k === 0 ? 0.45 : 0.22); ctx.lineWidth = 1; ctx.stroke();
+      ctx.strokeStyle = rgba(GOLD, k === 0 ? 0.45 : 0.22); ctx.lineWidth = 1; ctx.stroke();
       // rank
-      setFont(ctx, 800, 40, BC); ctx.fillStyle = k === 0 ? TEAL.hex : 'rgba(169,177,214,0.55)';
+      setFont(ctx, 800, 40, BC); ctx.fillStyle = k === 0 ? GOLD.hex : 'rgba(169,177,214,0.55)';
       drawT(ctx, String(k + 1), COL_LEFT + 18, baseline(ctx, ry + rh / 2 - (24), (40) * 1.1));
       // the blade's picture
       const parsed = comboFromName(c.name);
@@ -15199,7 +15224,7 @@ async function renderDataSlide(canvas, F, kind, opts) {
     y += (46);
 
     // stadium side
-    setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+    setFont(ctx, 700, 15, BC); ctx.fillStyle = GOLD.hex;
     drawT(ctx, 'STADIUM SIDE', COL_LEFT, baseline(ctx, y, 18), 2.4);
     y += 26;
     const sB = (st.sides || []).find(x => x.side === 'B') || { battleWinPct: 0, ppb: 0, battles: 0 };
@@ -15216,13 +15241,13 @@ async function renderDataSlide(canvas, F, kind, opts) {
     // the die roll, only for events that recorded pick priority
     const pr = pr0;
     if (hasRoll) {
-      setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+      setFont(ctx, 700, 15, BC); ctx.fillStyle = GOLD.hex;
       drawT(ctx, 'DID WINNING THE DIE ROLL MATTER?', COL_LEFT, baseline(ctx, y, 18), 2.4);
       y += 26;
       const bh = 26;
       rr(ctx, COL_LEFT, y, CW, bh, 5); ctx.save(); ctx.clip();
       const wWin = CW * Math.max(0, Math.min(100, pr.matchWinPct)) / 100;
-      ctx.fillStyle = TEAL.hex; ctx.fillRect(COL_LEFT, y, wWin, bh);
+      ctx.fillStyle = GOLD.hex; ctx.fillRect(COL_LEFT, y, wWin, bh);
       ctx.fillStyle = 'rgba(169,177,214,0.35)'; ctx.fillRect(COL_LEFT + wWin, y, CW - wWin, bh);
       ctx.restore();
       ctx.fillStyle = '#FFFFFF'; ctx.fillRect(COL_LEFT + CW / 2 - 1, y, 2, bh);
@@ -15235,7 +15260,7 @@ async function renderDataSlide(canvas, F, kind, opts) {
     }
   }
 
-  drawFooterLine(ctx, F, DATA_KEYS.indexOf(kind) + 3);
+  drawFooterLine(ctx, F, si);
   ctx.restore();
 }
 
@@ -15286,13 +15311,15 @@ async function drawSlideHeader(ctx, F, A, kind) {
   return headerTop;
 }
 
-async function renderSlide(canvas, i, fk = state.format, opts = {}) {
+async function renderSlide(canvas, si, fk, opts = {}) {
   const F = fmtOf();
   const W = F.W, H = F.H;
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
-  const dataKind = dataKindAt(i);
-  if (dataKind) { await renderDataSlide(canvas, F, dataKind, opts); return; }
+  const sl = slideAt(si);
+  if (!sl) { const c = canvas.getContext('2d'); c.fillStyle = BG; c.fillRect(0, 0, W, H); return; }
+  if (sl.kind === 'data') { await renderDataSlide(canvas, F, sl.key, si, opts); return; }
+  const i = sl.i;   // which podium place this slide is
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   const A = ACCENT[i], pl = state.players[i], hits = [], exp = !!opts.exporting;
@@ -15445,7 +15472,7 @@ async function renderSlide(canvas, i, fk = state.format, opts = {}) {
     y += bh + 16;
   }
   // 9. footer: points at whatever slide comes next (see footerFor)
-  drawFooterLine(ctx, F, i);
+  drawFooterLine(ctx, F, si);
   ctx.restore();
   if (canvas === big) previewHits = hits;
 }
@@ -15464,7 +15491,7 @@ big.addEventListener('click', (e) => {
 // the data, so the strip is rebuilt whenever the count changes.
 let view = 0;                 // the slide on the big preview (a podium slot, or a data slide)
 const thumbs = [];
-const slideTitle = (i) => (i < 3 ? PLACES[i].short + ' place' : DATA_TITLE[DATA_KEYS[i - 3]]);
+const slideTitle = (i) => { const s = slideAt(i); return !s ? '' : s.kind === 'podium' ? PLACES[s.i].short + ' place' : DATA_TITLE[s.key]; };
 function syncThumbs() {
   const want = slideCount();
   while (thumbs.length < want) {
@@ -15479,11 +15506,15 @@ function syncThumbs() {
   if (view >= want) view = Math.max(0, want - 1);
   paintDownloadLabels();
   const box = $('pgSlidesBox');
-  if (box) box.hidden = !pgStatsFor(dataEventName());
+  if (box) {
+    box.hidden = !statsAvailable();        // nothing to choose when the event has no data
+    $('pgMode').value = postMode();
+  }
 }
 // Show a slide. A podium slide also switches the editor to that player; a data slide leaves it be.
 function selectView(v) {
-  if (v < 3) { selectSlot(v); return; }
+  const s = slideAt(v);
+  if (s && s.kind === 'podium') { selectSlot(s.i); return; }
   view = v;
   thumbs.forEach((c, i) => c.classList.toggle('on', i === v));
   scheduleRender();
@@ -16404,7 +16435,7 @@ async function pgFillPodium() {
 
 $('pgEvent').onchange = pgOnEventChosen;
 $('pgFill').onclick = pgFillPodium;
-$('pgSlides').onchange = (e) => { state.dataSlides = e.target.checked; save(); scheduleRender(); };
+$('pgMode').onchange = (e) => { state.postMode = e.target.value; save(); view = 0; scheduleRender(); };
 
 // The shared data arrives on page load and again whenever "Update tools" is used.
 function pgLoadShared(text) {
@@ -16444,7 +16475,9 @@ $('resetAll').onclick = async () => {
 
 function selectSlot(i) {
   slot = i;
-  view = i;
+  // In an event-report-only post there is no slide for this player, so the preview stays put.
+  const at = slideList().findIndex(s => s.kind === 'podium' && s.i === i);
+  if (at >= 0) view = at;
   [...$('tabs').children].forEach((b, k) => b.classList.toggle('on', k === i));
   const pl = state.players[i];
   $('pName').value = pl.name; $('pQuote').value = pl.quote || ''; $('pDiscord').value = pl.discordId || '';
@@ -16769,9 +16802,10 @@ $('adminRun').onclick = async () => {
 function fileName(i, fk) {
   const clean = (s) => String(s || '').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-');
   const ev = clean(state.event) || 'podium';
-  const kind = dataKindAt(i);
-  if (kind) return [ev, 'stats', kind].join('_') + '.png';
-  return [ev, PLACES[i].short.toLowerCase(), clean(state.players[i].name)].filter(Boolean).join('_') + '.png';
+  const sl = slideAt(i);
+  if (!sl) return ev + '.png';
+  if (sl.kind === 'data') return [ev, 'stats', sl.key].join('_') + '.png';
+  return [ev, PLACES[sl.i].short.toLowerCase(), clean(state.players[sl.i].name)].filter(Boolean).join('_') + '.png';
 }
 async function downloadSlot(i, fk) {
   await ensureFonts(); // a slide saved before the fonts load would use a fallback font
@@ -16793,7 +16827,7 @@ function paintDownloadLabels() {
 // ======================= start =======================
 (async () => {
   await ensureFonts();
-  $('pgSlides').checked = state.dataSlides !== false;
+  $('pgMode').value = postMode();
   await loadSiteParts();
   try { await loadColorIndex(); } catch (e) {}
   selectSlot(0);
