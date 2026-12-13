@@ -8846,7 +8846,16 @@ function rg_computeStats(allRows, tournament, player, placements, swissRounds) {
       else{if(!scoredFinishes['Own_opp'])scoredFinishes['Own_opp']={type:'Own (opp KO)',count:0,pts,label:'O'};scoredFinishes['Own_opp'].count++;}
       return;
     }
-    const fm=finishMap[ft];if(!fm)return;
+    if(ft==='Launch Error'||ft==='LER Strike'){
+      if(won){if(!scoredFinishes['LER_opp'])scoredFinishes['LER_opp']={type:'LER (opp)',count:0,pts,label:'L'};scoredFinishes['LER_opp'].count++;}
+      else{if(!allowedFinishes['LER'])allowedFinishes['LER']={type:'LER (self)',count:0,pts,label:'OL',negative:true};allowedFinishes['LER'].count++;}
+      return;
+    }
+    const fm=finishMap[ft];if(!fm){
+      if(won){if(!scoredFinishes['Other'])scoredFinishes['Other']={type:'Other',count:0,pts,label:'?'};scoredFinishes['Other'].count++;}
+      else{if(!allowedFinishes['Other'])allowedFinishes['Other']={type:'Opp Other',count:0,pts,label:'O?',negative:true};allowedFinishes['Other'].count++;}
+      return;
+    }
     if(won){if(!scoredFinishes[ft])scoredFinishes[ft]={type:fm.type,count:0,pts:fm.pts,label:fm.label};scoredFinishes[ft].count++;}
     else{if(!allowedFinishes[ft])allowedFinishes[ft]={type:'Opp '+fm.type,count:0,pts:fm.pts,label:'O'+fm.label,negative:true};allowedFinishes[ft].count++;}
   });
@@ -8866,7 +8875,16 @@ function rg_computeStats(allRows, tournament, player, placements, swissRounds) {
       else{if(!bucket.scored['Own_opp'])bucket.scored['Own_opp']={type:'Own (opp KO)',count:0,pts,label:'O'};bucket.scored['Own_opp'].count++;}
       return;
     }
-    const fm=finishMap[ft];if(!fm)return;
+    if(ft==='Launch Error'||ft==='LER Strike'){
+      if(won){if(!bucket.scored['LER_opp'])bucket.scored['LER_opp']={type:'LER (opp)',count:0,pts,label:'L'};bucket.scored['LER_opp'].count++;}
+      else{if(!bucket.allowed['LER'])bucket.allowed['LER']={type:'LER (self)',count:0,pts,label:'OL',negative:true};bucket.allowed['LER'].count++;}
+      return;
+    }
+    const fm=finishMap[ft];if(!fm){
+      if(won){if(!bucket.scored['Other'])bucket.scored['Other']={type:'Other',count:0,pts,label:'?'};bucket.scored['Other'].count++;}
+      else{if(!bucket.allowed['Other'])bucket.allowed['Other']={type:'Opp Other',count:0,pts,label:'O?',negative:true};bucket.allowed['Other'].count++;}
+      return;
+    }
     if(won){if(!bucket.scored[ft])bucket.scored[ft]={type:fm.type,count:0,pts:fm.pts,label:fm.label};bucket.scored[ft].count++;}
     else{if(!bucket.allowed[ft])bucket.allowed[ft]={type:'Opp '+fm.type,count:0,pts:fm.pts,label:'O'+fm.label,negative:true};bucket.allowed[ft].count++;}
   });
@@ -8974,21 +8992,23 @@ function rg_computeStats(allRows, tournament, player, placements, swissRounds) {
       });
     });
     const eligible=Object.entries(peerMap).filter(([,pm])=>pm.w+pm.l>=3);
-    const fieldAvgWinPct=eligible.length>0?rg_round1(eligible.reduce((s,[,pm])=>s+pm.w/(pm.w+pm.l)*100,0)/eligible.length):null;
+    // Field = everyone else who played this combo (3+ battles). The player is never compared against themselves.
+    const others=eligible.filter(([pname])=>pname.toLowerCase()!==playerLower);
+    const fieldAvgWinPct=others.length>0?rg_round1(others.reduce((s,[,pm])=>s+pm.w/(pm.w+pm.l)*100,0)/others.length):null;
     const players=eligible.map(([pname,pm])=>{
       const tot=pm.w+pm.l;const wp=rg_round1(pm.w/tot*100);const ppb2=rg_round2((pm.ptsS-pm.ptsA)/tot);
       const isMe=pname.toLowerCase()===playerLower;
       const gap=fieldAvgWinPct!==null?rg_round1(wp-fieldAvgWinPct):null;
-      let tier='B';if(gap!==null){if(gap>=10)tier='S';else if(gap>=3)tier='A';else if(gap>=-3)tier='B';else if(gap>=-10)tier='C';else tier='D';}
+      let tier=null;if(gap!==null){if(gap>=10)tier='S';else if(gap>=3)tier='A';else if(gap>=-3)tier='B';else if(gap>=-10)tier='C';else tier='D';}
       return{name:isMe?'YOU':pname,winPct:wp,ppb:ppb2,battles:tot,highlight:isMe,tier:isMe?tier:null,gap:isMe?gap:null};
     }).sort((a,b)=>b.battles-a.battles);
     if(!players.find(p=>p.highlight)){
       const pm=peerMap[player]||{w:0,l:0,ptsS:0,ptsA:0};const tot=pm.w+pm.l;
-      if(tot>0){const wp=rg_round1(pm.w/tot*100);const gap=fieldAvgWinPct!==null?rg_round1(wp-fieldAvgWinPct):null;let tier='B';if(gap!==null){if(gap>=10)tier='S';else if(gap>=3)tier='A';else if(gap>=-3)tier='B';else if(gap>=-10)tier='C';else tier='D';}
+      if(tot>0){const wp=rg_round1(pm.w/tot*100);const gap=fieldAvgWinPct!==null?rg_round1(wp-fieldAvgWinPct):null;let tier=null;if(gap!==null){if(gap>=10)tier='S';else if(gap>=3)tier='A';else if(gap>=-3)tier='B';else if(gap>=-10)tier='C';else tier='D';}
       players.unshift({name:'YOU',winPct:wp,ppb:rg_round2((pm.ptsS-pm.ptsA)/tot),battles:tot,highlight:true,tier,gap});}
     }
     const myEntry=players.find(p=>p.highlight);
-    return{combo:idx+1,comboName:targetCombo,players,fieldAvgWinPct,myTier:myEntry?myEntry.tier:null,myGap:myEntry?myEntry.gap:null,rankOf:eligible.length};
+    return{combo:idx+1,comboName:targetCombo,players,fieldAvgWinPct,myTier:myEntry?myEntry.tier:null,myGap:myEntry?myEntry.gap:null,rankOf:others.length};
   }).filter(g=>g.players.length>0);
 
   // Set dynamics: close-out, lead conversion, comeback (score-based), shut-out (score-based)
@@ -9475,6 +9495,8 @@ function rg_computeAllArchetypes(allRows, tournament, allReportData) {
 // ═══ PLAYER REPORT GENERATOR TOOL — REACT/JSX (namespaced with rg_ prefix) ═══
 
 const rg_TOTAL_PAGES = 7;
+// Section number shown as §NN: the page the section starts on, so it always runs in order.
+const rg_secNum=(n,fb)=>n?String(n).padStart(2,'0'):fb;
 const rg_thS=(w,align='right')=>({textAlign:align,padding:'7px 6px',fontFamily:"'IBM Plex Mono',monospace",fontSize:9,fontWeight:600,letterSpacing:'0.14em',textTransform:'uppercase',color:'var(--ink-dim)',width:typeof w==='number'?w:w});
 const rg_tdS={padding:'8px 6px',textAlign:'right',fontVariantNumeric:'tabular-nums',fontFamily:"'IBM Plex Mono',monospace",color:'var(--ink)',fontSize:10.5};
 
@@ -9510,7 +9532,7 @@ function RgAvatar({name,size=100}){
 }
 
 // §01 COVER
-function RgCoverPage({data,accent,logoSrc}){
+function RgCoverPage({data,accent,logoSrc,total}){
   const{player,event,summary,matchResultStrip,highlight}=data;
   const swiss = matchResultStrip ? matchResultStrip.swiss : [];
   const topCut = matchResultStrip ? matchResultStrip.topCut : [];
@@ -9521,7 +9543,7 @@ function RgCoverPage({data,accent,logoSrc}){
     return <div style={{padding:'5px 10px',borderRadius:5,background:m.result==='win'?accent:'#c23a2a',color:m.result==='win'?'#0e1512':'white',fontFamily:"'IBM Plex Mono',monospace",fontSize:11,fontWeight:700,letterSpacing:'0.04em',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>{m.w}-{m.l}</div>;
   }
 
-  return(<RgPage num={1} total={rg_TOTAL_PAGES} label="Cover" noHeader={true}>
+  return(<RgPage num={1} total={total||rg_TOTAL_PAGES} label="Cover" noHeader={true}>
     <div style={{position:'absolute',top:0,left:0,right:0,height:8,background:'repeating-linear-gradient(115deg,var(--teal-deep) 0 16px,var(--teal) 16px 34px,var(--accent) 34px 42px,var(--teal) 42px 58px)',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact',zIndex:2}}/>
     <div style={{display:'flex',alignItems:'center',gap:16,marginTop:0,marginBottom:20}}>
       <img src={logoSrc} alt="NCBL" style={{width:52,height:52,objectFit:'contain'}}/>
@@ -9586,7 +9608,7 @@ function RgCoverPage({data,accent,logoSrc}){
 }
 
 // §02 OVERVIEW
-function RgOverviewPage({data,accent}){
+function RgOverviewPage({data,accent,total}){
   const{summary,allComboDeck,finishes,sides}=data;
   const sideB=sides&&sides.find(s=>s.side==='B');
   const sideX=sides&&sides.find(s=>s.side==='X');
@@ -9652,10 +9674,10 @@ function RgOverviewPage({data,accent}){
       </table>
     </div>);
   }
-  return(<RgPage num={2} total={rg_TOTAL_PAGES} label="Overview">
+  return(<RgPage num={2} total={total||rg_TOTAL_PAGES} label="Overview">
     <RgST num="02" title="Overview" sub="Event totals"/>
     <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:18,marginBottom:20}}>
-      {[{label:'Overall Win%',val:summary.overallWinPct.toFixed(1)+'%',sub:summary.swissRecord.wins+'W \u00b7 '+summary.swissRecord.losses+'L'},{label:'Overall PPB',val:(summary.overallPPB>=0?'+':'')+summary.overallPPB.toFixed(2),sub:'net pts \u00f7 battles',color:'var(--teal-deep)'},{label:'Points Per Win',val:summary.ppw.toFixed(2),sub:'field avg '+summary.fieldPPW.toFixed(2),color:summary.ppw>=summary.fieldPPW?'var(--teal-deep)':'var(--danger)'},{label:'Total Battles',val:summary.totalBattles,sub:summary.totalSets+' sets'}].map((s,i)=>(
+      {[{label:'Overall Win%',val:summary.overallWinPct.toFixed(1)+'%',sub:Math.round(summary.overallWinPct*summary.totalBattles/100)+'W · '+(summary.totalBattles-Math.round(summary.overallWinPct*summary.totalBattles/100))+'L'},{label:'Overall PPB',val:(summary.overallPPB>=0?'+':'')+summary.overallPPB.toFixed(2),sub:'net pts \u00f7 battles',color:'var(--teal-deep)'},{label:'Points Per Win',val:summary.ppw.toFixed(2),sub:'field avg '+summary.fieldPPW.toFixed(2),color:summary.ppw>=summary.fieldPPW?'var(--teal-deep)':'var(--danger)'},{label:'Total Battles',val:summary.totalBattles,sub:summary.totalSets+' sets'}].map((s,i)=>(
         <div key={i}><RgSL style={{color:'#14241f'}}>{s.label}</RgSL><RgSV size="lg" style={{marginTop:6,color:s.color||'#14241f'}}>{s.val}</RgSV><div style={{fontSize:9.5,color:'#14241f',marginTop:4,fontFamily:"'IBM Plex Mono',monospace",letterSpacing:'0.06em'}}>{s.sub}</div></div>
       ))}
     </div>
@@ -9692,11 +9714,11 @@ function RgOverviewPage({data,accent}){
 }
 
 // §03 COMBO PERFORMANCE
-function RgComboPage({data,accent}){
+function RgComboPage({data,accent,total}){
   const{deck,recurringMatchups,peerComparison}=data;
   const tColors={S:'#0f6b67',A:'#2ea89d',B:'#6b7d78',C:'#c27a2a',D:'#c23a2a'};
-  return(<RgPage num={3} total={rg_TOTAL_PAGES} label="Combos">
-    <RgST num="03" title="Combo Performance" sub="Per-combo \u00b7 Field tier \u00b7 Matchups"/>
+  return(<RgPage num={3} total={total||rg_TOTAL_PAGES} label="Combos">
+    <RgST num="03" title="Combo Performance" sub="Per-combo · Field tier · Matchups"/>
     <div style={{marginBottom:20}}>
       <h3 style={{margin:'0 0 10px',fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:600,color:'#14241f'}}>Per-Combo Stats</h3>
       <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:12}}>
@@ -9740,7 +9762,7 @@ function RgComboPage({data,accent}){
               {sideStrengthLabel&&<div style={{gridColumn:'1 / -1'}}><RgSL style={{fontSize:8.5,color:'#14241f'}}>Side Strength</RgSL><RgSV size="sm" style={{marginTop:3,color:'#14241f',fontFamily:"'IBM Plex Mono',monospace",fontSize:13,fontWeight:700}}>{sideStrengthLabel}</RgSV>{sideStrengthSub&&<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',letterSpacing:'0.04em',marginTop:2}}>{sideStrengthSub}</div>}</div>}
             </div>
             <div style={{height:5,background:'var(--rule-soft)',borderRadius:2,overflow:'hidden',marginBottom:6}}><div style={{height:'100%',width:Math.min(100,c.winPct)+'%',background:'var(--teal-deep)'}}/></div>
-            {fa!==null&&<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',letterSpacing:'0.06em'}}>Field {fa.toFixed(1)}% &middot; Gap {gap>=0?'+':''}{gap?.toFixed(1)}%{ro?' \u00b7 of '+ro+' peers':''}</div>}
+            {peer&&<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',letterSpacing:'0.06em'}}>{fa!==null&&gap!==null?('Field '+fa.toFixed(1)+'% · Gap '+(gap>=0?'+':'')+gap.toFixed(1)+'% · vs '+ro+(ro===1?' peer':' peers')):'No peers on this combo'}</div>}
           </div>);
         })}
       </div>
@@ -9761,7 +9783,7 @@ function RgComboPage({data,accent}){
 }
 
 // §03a COMBO FINISH BREAKDOWN — one donut+table pair per top-3 deck combo
-function RgComboFinishPage({data,accent,pageNum}){
+function RgComboFinishPage({data,accent,pageNum,total}){
   const{comboFinishes}=data;
   if(!comboFinishes||comboFinishes.length===0) return null;
   const palette=['#0f6b67','#2ea89d','#a8d9d2','#f6d335','#6b7d78','#c27a2a'];
@@ -9803,7 +9825,7 @@ function RgComboFinishPage({data,accent,pageNum}){
             return(<div key={i} style={{display:'flex',alignItems:'center',gap:4}}>
               <div style={{width:6,height:6,borderRadius:2,background:palette[i%palette.length],flexShrink:0}}/>
               <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7.5,color:'#14241f',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{f.type}</div>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7.5,fontWeight:600,color:'#14241f'}}>{f.count} &middot; {pct}%</div>
+              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7.5,fontWeight:600,color:'#14241f'}}>{f.count} &middot; {pct}% pts</div>
             </div>);
           })}
         </div>
@@ -9811,9 +9833,9 @@ function RgComboFinishPage({data,accent,pageNum}){
     </div>);
   }
 
-  return(<RgPage num={pageNum} total={rg_TOTAL_PAGES} label="Combo Finishes">
-    <RgST num="03" title="Combo Finish Breakdown" sub="Top 3 combos \u00b7 Finish types"/>
-    <p style={{margin:'0 0 16px',fontSize:10.5,color:'#14241f',fontFamily:"'Barlow',system-ui",lineHeight:1.5}}>How each of your most-played combos wins and loses battles, broken down by finish type.</p>
+  return(<RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Combo Finishes">
+    <RgST num={rg_secNum(pageNum,"04")} title="Combo Finish Breakdown" sub="Top 3 combos · Finish types"/>
+    <p style={{margin:'0 0 16px',fontSize:10.5,color:'#14241f',fontFamily:"'Barlow',system-ui",lineHeight:1.5}}>How each of your most-played combos wins and loses battles, broken down by finish type. Percentages are each finish type&rsquo;s share of points.</p>
     <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:16}}>
       {comboFinishes.map((c,i)=>(
         <div key={i} style={{border:'2px solid var(--ink)',borderRadius:6,padding:12,background:'var(--paper-soft)',position:'relative',overflow:'hidden',boxShadow:'3px 3px 0 var(--teal-deep)'}}>
@@ -9830,11 +9852,11 @@ function RgComboFinishPage({data,accent,pageNum}){
 }
 
 // §03b PEER COMPARISON (separate page to prevent overflow)
-function rg_PeerComparisonPage({data,accent,pageNum}){
+function rg_PeerComparisonPage({data,accent,pageNum,total}){
   const{peerComparison}=data;
   if(!peerComparison||peerComparison.length===0) return null;
-  return(<RgPage num={pageNum} total={rg_TOTAL_PAGES} label="Peer Comparison">
-    <RgST num="03" title="Shared-Combo Peer Comparison" sub="Same exact combo \u00b7 \u22653 battles"/>
+  return(<RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Peer Comparison">
+    <RgST num={rg_secNum(pageNum,"05")} title="Shared-Combo Peer Comparison" sub="Same exact combo · ≥3 battles"/>
     <p style={{margin:'0 0 14px',fontSize:10.5,color:'#14241f',fontFamily:"'Barlow',system-ui",lineHeight:1.5}}>How you performed with each of your deck combos compared to everyone else in the tournament who played the exact same combo.</p>
     <table style={{width:'100%',borderCollapse:'collapse',fontSize:10.5}}>
       <thead><tr style={{borderBottom:'1px solid var(--rule)'}}><th style={{...rg_thS(100,'left'),color:'#14241f'}}>Combo</th><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Player</th><th style={{...rg_thS(60),color:'#14241f'}}>Win%</th><th style={{...rg_thS(60),color:'#14241f'}}>PPB</th><th style={{...rg_thS(60),color:'#14241f'}}>Battles</th></tr></thead>
@@ -9857,7 +9879,7 @@ function rg_PeerComparisonPage({data,accent,pageNum}){
 }
 
 // §04 BATTLE DYNAMICS
-function RgBattleDynamicsPage({data,accent}){
+function RgBattleDynamicsPage({data,accent,pageNum,total}){
   const{shuffleInitial,shufflePost,sides,pointsDetail,deck,comboSidePPB}=data;
   const totalScored=pointsDetail.reduce((s,p)=>s+p.scored,0);
   const totalAllowed=pointsDetail.reduce((s,p)=>s+p.allowed,0);
@@ -9893,8 +9915,8 @@ function RgBattleDynamicsPage({data,accent}){
       </div>
     </div>);
   }
-  return(<RgPage num={4} total={rg_TOTAL_PAGES} label="Battle Dynamics">
-    <RgST num="04" title="Battle Dynamics" sub="Slot \u00b7 Side \u00b7 Points"/>
+  return(<RgPage num={pageNum||4} total={total||rg_TOTAL_PAGES} label="Battle Dynamics">
+    <RgST num={rg_secNum(pageNum,"04")} title="Battle Dynamics" sub="Slot · Side · Points"/>
     <div style={{display:'grid',gridTemplateColumns:'1.6fr 1fr',gap:20,marginBottom:16}}>
       <div>
         <SlotTbl rows={shuffleInitial} slots={[1,2,3]} title="Initial Shuffle" sub="Slots 1–3 · first three battles of each set."/>
@@ -10053,7 +10075,7 @@ function RgBattleDynamicsPage({data,accent}){
 
 
 // §06 MATCH RECAP (paginated — 5 matches per page max; top cut auto-separates)
-function RgMatchRecapPages({data,accent,startPageNum}){
+function RgMatchRecapPages({data,accent,startPageNum,total}){
   const{matchRecap,matchResultStrip}=data;
   const swissRounds=(matchResultStrip&&matchResultStrip.swissRounds)||5;
   const MATCHES_PER_PAGE=5;
@@ -10063,8 +10085,8 @@ function RgMatchRecapPages({data,accent,startPageNum}){
   return React.createElement(React.Fragment,null,...chunks.map((pageMatches,pi)=>{
     const pageStartIdx=pi*MATCHES_PER_PAGE;
     return(
-    <RgPage key={pi} num={startPageNum+pi} total={rg_TOTAL_PAGES} label={'Match Recap'+(chunks.length>1?' ('+(pi+1)+'/'+chunks.length+')':'')}>
-      <RgST num="06" title="Match Recap" sub={'Every match \u00b7 Numbers only'+(chunks.length>1?' \u00b7 '+(pi+1)+'/'+chunks.length:'')}/>
+    <RgPage key={pi} num={startPageNum+pi} total={total||rg_TOTAL_PAGES} label={'Match Recap'+(chunks.length>1?' ('+(pi+1)+'/'+chunks.length+')':'')}>
+      <RgST num={rg_secNum(startPageNum,"06")} title="Match Recap" sub={'Every match \u00b7 Numbers only'+(chunks.length>1?' \u00b7 '+(pi+1)+'/'+chunks.length:'')}/>
       {pi===0&&<p style={{margin:'0 0 10px',fontSize:10,color:'#14241f',fontFamily:"'Barlow',system-ui",lineHeight:1.4}}>Opponent combos shown. W-L = that combo vs you this match. Combo PPB = that combo's efficiency against you in this match only.</p>}
       <div style={{display:'flex',flexDirection:'column',gap:8}}>
         {pageMatches.map((m,i)=>{
@@ -10118,7 +10140,7 @@ function RgMatchRecapPages({data,accent,startPageNum}){
 
 
 // §05 PLAYER PROFILE
-function RgPlayerProfilePage({data,accent,pageNum}){
+function RgPlayerProfilePage({data,accent,pageNum,total}){
   const profile=data.profile;
   if(!profile) return null;
   const{archetype,tagline,description,highlightAxes,scores,allScores}=profile;
@@ -10222,8 +10244,8 @@ function RgPlayerProfilePage({data,accent,pageNum}){
   ];
 
   return(
-    <RgPage num={pageNum} total={rg_TOTAL_PAGES} label="Player Profile">
-      <RgST num="05" title="Player Profile" sub="Style fingerprint"/>
+    <RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Player Profile">
+      <RgST num={rg_secNum(pageNum,"05")} title="Player Profile" sub="Style fingerprint"/>
 
       {/* ── ARCHETYPE CARD ─────────────────────────────────────────────────── */}
       <div style={{background:archetypeColor,borderRadius:8,padding:'12px 18px',marginBottom:10,
@@ -10448,7 +10470,7 @@ function RgPlayerProfilePage({data,accent,pageNum}){
 
 
 // §PP PRESSURE PROFILE
-function RgPressureProfilePage({data,accent,pageNum}){
+function RgPressureProfilePage({data,accent,pageNum,total}){
   const sd=data.setDynamics||{};
   const fa=sd.fieldAvg||{};
   const shutOutRate=sd.shutOutRate??0;
@@ -10666,8 +10688,8 @@ function RgPressureProfilePage({data,accent,pageNum}){
   }
 
   return(
-    <RgPage num={pageNum} total={rg_TOTAL_PAGES} label="Pressure Profile">
-      <RgST num="PP" title="Pressure Profile" sub="Set · Momentum · Resilience"/>
+    <RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Pressure Profile">
+      <RgST num={rg_secNum(pageNum,"PP")} title="Pressure Profile" sub="Set · Momentum · Resilience"/>
       <div style={{
         fontFamily:"'Barlow',system-ui",
         fontSize:11,lineHeight:1.5,
@@ -10697,7 +10719,9 @@ function rg_buildReportFragment(reportData, accent, key) {
   const recapCount = rg_matchRecapPageCount(reportData);
   const hasPeers = reportData.peerComparison && reportData.peerComparison.length > 0;
   const hasProfile = reportData.profile != null;
-  // RgPage numbering: 1 Cover, 2 Overview, 3 Combos, 3a Combo Finishes, 4 Peer(if any), 5 Profile(if any), 6 Battle Dynamics, PP Pressure Profile, 7+ Match Recap
+  // Page order: Cover, Overview, Combos, Combo Finishes (if any), Peer (if any), Profile (if any),
+  // Battle Dynamics, Pressure Profile, Match Recap (1+ pages). Every page gets its real number and the real total;
+  // each section's §NN is the page it starts on.
   const hasComboFinishes = reportData.comboFinishes && reportData.comboFinishes.length > 0;
   let p = 3;
   const comboFinishPageNum = hasComboFinishes ? ++p : null;
@@ -10711,16 +10735,16 @@ function rg_buildReportFragment(reportData, accent, key) {
   const total = p;
 
   const children = [
-    React.createElement(RgCoverPage,          {data:reportData, accent, logoSrc:rg_LOGO}),
-    React.createElement(RgOverviewPage,       {data:reportData, accent}),
-    React.createElement(RgComboPage,          {data:reportData, accent}),
+    React.createElement(RgCoverPage,          {data:reportData, accent, logoSrc:rg_LOGO, total}),
+    React.createElement(RgOverviewPage,       {data:reportData, accent, total}),
+    React.createElement(RgComboPage,          {data:reportData, accent, total}),
   ];
-  if (hasComboFinishes) children.push(React.createElement(RgComboFinishPage, {data:reportData, accent, pageNum:comboFinishPageNum}));
-  if (hasPeers) children.push(React.createElement(rg_PeerComparisonPage, {data:reportData, accent, pageNum:peerPageNum}));
-  if (hasProfile) children.push(React.createElement(RgPlayerProfilePage, {data:reportData, accent, pageNum:profilePageNum}));
-  children.push(React.createElement(RgBattleDynamicsPage, {data:reportData, accent}));
-  children.push(React.createElement(RgPressureProfilePage, {data:reportData, accent, pageNum:pressurePageNum}));
-  children.push(React.createElement(RgMatchRecapPages,    {data:reportData, accent, startPageNum:recapStartNum}));
+  if (hasComboFinishes) children.push(React.createElement(RgComboFinishPage, {data:reportData, accent, pageNum:comboFinishPageNum, total}));
+  if (hasPeers) children.push(React.createElement(rg_PeerComparisonPage, {data:reportData, accent, pageNum:peerPageNum, total}));
+  if (hasProfile) children.push(React.createElement(RgPlayerProfilePage, {data:reportData, accent, pageNum:profilePageNum, total}));
+  children.push(React.createElement(RgBattleDynamicsPage, {data:reportData, accent, pageNum:battlePageNum, total}));
+  children.push(React.createElement(RgPressureProfilePage, {data:reportData, accent, pageNum:pressurePageNum, total}));
+  children.push(React.createElement(RgMatchRecapPages,    {data:reportData, accent, startPageNum:recapStartNum, total}));
 
   if (key !== undefined) {
     return React.createElement('div', {key, style:{breakBefore:key>0?'page':'auto',pageBreakBefore:key>0?'always':'auto'}}, ...children);
