@@ -14943,15 +14943,19 @@ function drawPhoto(ctx, img, bx, by, bw, bh, frame) {
   ctx.drawImage(img, bx + (bw - dw) / 2 + f.dx * bw, by + bh - dh + f.dy * bh, dw, dh);
   ctx.restore();
 }
-function dateLine(withVenue) {
+// Podium slides read DEC 12, 2026 · VENUE; stat slides read DEC 6, 2026 · CITY · REGION.
+// Every part is optional, and the separators follow whatever is actually there.
+function dateLine(kind) {
   let d = '';
   if (state.date) {
     const t = new Date(state.date + 'T12:00:00');
     d = isNaN(t) ? state.date : t.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   }
-  d = d.toUpperCase();
-  const v = String(state.venue || '').trim().toUpperCase();
-  return withVenue && v ? (d ? d + ' · ' + v : v) : d;
+  const up = (x) => String(x || '').trim().toUpperCase();
+  const parts = kind === 'stats' ? [d.toUpperCase(), up(state.city), up(state.region)]
+    : kind === 'date-only' ? [d.toUpperCase()]
+    : [d.toUpperCase(), up(state.venue)];
+  return parts.filter(Boolean).join(' \u00b7 ');
 }
 // What one combo shows: the picture tiles in order (blade, ratchet, bit) and, for CX, the full name pieces.
 function comboLayout(c) {
@@ -14998,10 +15002,6 @@ async function ensureFonts() {
 
 let previewHits = []; // where each part picture is drawn on the big preview: { x, y, w, h, c, name }
 // opts.exporting: leave out combos that aren't built and anything that is only a preview hint
-// The slide header — logo, NORCAL BEYBLADE LEAGUE, event name, date, and the region/city tag.
-// Shared by the podium slides and the event-data slides so both sit on the same grid.
-// Returns headerTop, which the caller lays the rest of the slide out from.
-const COL_LEFT = 64;
 
 // ======================= event-data slides =======================
 // Three extra slides for events the league recorded data for. They carry the league's teal
@@ -15073,7 +15073,7 @@ async function renderDataSlide(canvas, F, kind, opts) {
   };
   ring(250, rgba(A, 0.16), 3); ring(340, rgba(A, 0.10), 2, [4, 14]); ring(440, rgba(A, 0.07), 2);
 
-  const headerTop = await drawSlideHeader(ctx, F, A);
+  const headerTop = await drawSlideHeader(ctx, F, A, 'stats');
   if (!st) { ctx.restore(); return; }
 
   // section heading
@@ -15239,61 +15239,50 @@ async function renderDataSlide(canvas, F, kind, opts) {
   ctx.restore();
 }
 
-async function drawSlideHeader(ctx, F, A) {
-  const W = F.W;
-    // 6. header: logo + NORCAL BEYBLADE LEAGUE / event / date, and the region + city tag on the right
-    const headerTop = 56, colLeft = 64;
-    // Region + city (not in the v3 spec; added Dec 2026). Right-aligned, lined up with the header's first two
-    // lines so both sides share one grid. Kept clear of the app UI: on Instagram it starts below the carousel
-    // counter ("1/3", top-right) and stays above the rank text.
-    const loc = { region: String(state.region || '').trim().toUpperCase(), city: String(state.city || '').trim().toUpperCase() };
-    // Instagram: the city sits closer under the region (gap = cityGap from the region's baseline) so it clears the "1ST" by ~16px
-    const locStyle = { right: 1016, rSize: 22, rSp: 3, cSize: 26, maxW: 400, cityGap: 30 };
-    let locW = 0;
-    if (loc.region || loc.city) {
-      setFont(ctx, 700, locStyle.rSize, BC);
-      loc.rS = loc.region ? fitLine(ctx, loc.region, 700, locStyle.rSize, 14, locStyle.maxW, locStyle.rSp) : 0;
-      const rw = loc.region ? textW(ctx, loc.region, locStyle.rSp) - locStyle.rSp : 0; // the last letter's spacing isn't ink
-      setFont(ctx, 800, locStyle.cSize, BC);
-      loc.cS = loc.city ? fitLine(ctx, loc.city, 800, locStyle.cSize, 18, locStyle.maxW, 0.5) : 0;
-      const cw = loc.city ? textW(ctx, loc.city, 0.5) - 0.5 : 0;
-      locW = Math.max(rw, cw);
+// The slide header, identical on every slide (spec v4 §1): a 200x200 logo, then a column of
+// three lines — the wordmark, the event name, and a date line. The column is centred against
+// the logo. Returns headerTop so the caller lays the rest of the slide out from it.
+//
+// kind 'podium': the header lives inside the 520px left column, so a long event name shrinks
+//   to fit, and the date line can carry the venue.
+// kind 'stats':  the header has the full width, and the date line carries the city and region.
+const COL_LEFT = 64;
+async function drawSlideHeader(ctx, F, A, kind) {
+  const W = F.W, headerTop = 56, stats = kind === 'stats';
+  const logo = await logoImage();
+  if (logo) drawContainBox(ctx, logo, COL_LEFT, headerTop, 200, 200);
+  const tx = COL_LEFT + 200 + 18;
+  const maxW = stats ? (W - tx - COL_LEFT) : (520 - 218);
+  const wm = { size: 22, sp: 3 };
+  const ev = String(state.event || 'TOURNAMENT').toUpperCase();
+  setFont(ctx, 800, 40, BC);
+  const evSize = fitLine(ctx, ev, 800, 40, 20, maxW, 0.5);
+  // The podium header shares its row with the giant rank numeral, so the date line has to stay
+  // inside the 520px left column: shrink it, and if the venue still will not fit, drop the venue
+  // rather than let the text run under the "1ST".
+  let dl = dateLine(stats ? 'stats' : 'podium');
+  let dateSize = 20;
+  if (!stats && dl) {
+    ctx.font = `600 ${dateSize}px ${INTER}`;
+    while (dateSize > 15 && textW(ctx, dl, 1) > maxW) { dateSize -= 1; ctx.font = `600 ${dateSize}px ${INTER}`; }
+    if (textW(ctx, dl, 1) > maxW) {
+      dl = dateLine('date-only');
+      dateSize = 20; ctx.font = `600 ${dateSize}px ${INTER}`;
+      while (dateSize > 15 && textW(ctx, dl, 1) > maxW) { dateSize -= 1; ctx.font = `600 ${dateSize}px ${INTER}`; }
     }
-    {
-      const logo = await logoImage();
-      if (logo) drawContainBox(ctx, logo, colLeft, headerTop, 200, 200);
-      const tx = colLeft + 200 + 18;
-      const maxW = 520 - 218;
-      const wm = { size: 22, sp: 3 };
-      const evSizeMax = 40;
-      const ev = String(state.event || 'TOURNAMENT').toUpperCase();
-      setFont(ctx, 800, evSizeMax, BC);
-      const evSize = fitLine(ctx, ev, 800, evSizeMax, 20, maxW, 0.5);
-      const dl = dateLine(true);
-      const dateFont = `600 20px ${INTER}`;
-      const dateBox = normalBox(dateFont, dl || 'Hg'), dateH = dateBox.h;
-      const colH = wm.size + 6 + evSize + 6 + dateH;
-      let y = headerTop + (200 - colH) / 2;
-      ctx.fillStyle = '#FFFFFF';
-      setFont(ctx, 700, wm.size, BC); const wmBase = baseline(ctx, y, wm.size); drawT(ctx, 'NORCAL BEYBLADE LEAGUE', tx, wmBase, wm.sp);
-      y += wm.size + 6;
-      setFont(ctx, 800, evSize, BC); const evBase = baseline(ctx, y, evSize); drawT(ctx, ev, tx, evBase, 0.5);
-      y += evSize + 6;
-      if (dl) { ctx.font = dateFont; ctx.fillStyle = MUTED; drawT(ctx, dl, tx, Math.round(y) + dateBox.base, 1); }
-      // location tag: region on the wordmark's baseline, city on the event name's baseline (one grid across the slide)
-      if (locW) {
-        if (loc.region) {
-          setFont(ctx, 700, loc.rS, BC); ctx.fillStyle = A.hex;
-          drawT(ctx, loc.region, locStyle.right - (textW(ctx, loc.region, locStyle.rSp) - locStyle.rSp), wmBase, locStyle.rSp);
-        }
-        if (loc.city) {
-          setFont(ctx, 800, loc.cS, BC); ctx.fillStyle = '#FFFFFF';
-          // only a city: it takes the top line so the tag stays tucked under the corner UI zone
-          const cityBase = !loc.region ? wmBase + (loc.cS - wm.size) * 0.7 : (locStyle.cityGap ? wmBase + locStyle.cityGap : evBase);
-          drawT(ctx, loc.city, locStyle.right - (textW(ctx, loc.city, 0.5) - 0.5), cityBase, 0.5);
-        }
-      }
-    }
+  }
+  const dateFont = `600 ${dateSize}px ${INTER}`;
+  const dateBox = normalBox(dateFont, dl || 'Hg'), dateH = dateBox.h;
+  const colH = wm.size + 6 + evSize + 6 + dateH;
+  let y = headerTop + (200 - colH) / 2;
+  ctx.fillStyle = '#FFFFFF';
+  setFont(ctx, 700, wm.size, BC);
+  drawT(ctx, 'NORCAL BEYBLADE LEAGUE', tx, baseline(ctx, y, wm.size), wm.sp);
+  y += wm.size + 6;
+  setFont(ctx, 800, evSize, BC);
+  drawT(ctx, ev, tx, baseline(ctx, y, evSize), 0.5);
+  y += evSize + 6;
+  if (dl) { ctx.font = dateFont; ctx.fillStyle = MUTED; drawT(ctx, dl, tx, Math.round(y) + dateBox.base, 1); }
   return headerTop;
 }
 
@@ -15374,7 +15363,7 @@ async function renderSlide(canvas, i, fk = state.format, opts = {}) {
   fade(H - 240, 240);
 
   // 6. header (shared with the event-data slides)
-  const headerTop = await drawSlideHeader(ctx, F, A);
+  const headerTop = await drawSlideHeader(ctx, F, A, 'podium');
   // 7. name + quote
   let y = headerTop + 200 + 28;
   {
