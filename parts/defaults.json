@@ -1,0 +1,40 @@
+{
+ "version": 1,
+ "parts": {
+  "dransword": {
+   "name": "Dran Sword",
+   "key": "main",
+   "at": 1797050847736
+  },
+  "wizardrod": {
+   "name": "Wizard Rod",
+   "key": "main",
+   "at": 1797100800765
+  },
+  "1-60": {
+   "name": "1-60",
+   "key": "site:wiki/1-60--1cde98a9.webp",
+   "at": 1797100822047
+  },
+  "aeropegasus": {
+   "name": "Aero Pegasus",
+   "key": "site:wiki/aero-pegasus--16f0d8f5.webp",
+   "at": 1797076521109
+  },
+  "9-60": {
+   "name": "9-60",
+   "key": "main",
+   "at": 1797100828664
+  },
+  "elevate": {
+   "name": "Elevate",
+   "key": "main",
+   "at": 1797101261383
+  },
+  "sharkscale": {
+   "name": "Shark Scale",
+   "key": "main",
+   "at": 1797100651825
+  }
+ }
+}
