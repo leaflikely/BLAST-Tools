@@ -3395,6 +3395,19 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   <div>
     <div class="card">
       <h2>Event</h2>
+      <div id="pgFillBox" style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px;background:var(--panel2)">
+        <label style="margin-top:0">Fill from a BLAST event <span class="hint" style="display:inline;margin:0">(uses the data this site already has)</span></label>
+        <select id="pgEvent" style="width:100%;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit">
+          <option value="">Waiting for the database…</option>
+        </select>
+        <div id="pgPicks" hidden>
+          <div class="row" style="margin-top:8px;gap:6px"><span class="hint" style="width:34px;margin:0">1ST</span><select id="pgP0" class="grow"></select></div>
+          <div class="row" style="margin-top:6px;gap:6px"><span class="hint" style="width:34px;margin:0">2ND</span><select id="pgP1" class="grow"></select></div>
+          <div class="row" style="margin-top:6px;gap:6px"><span class="hint" style="width:34px;margin:0">3RD</span><select id="pgP2" class="grow"></select></div>
+          <div class="row" style="margin-top:8px"><button id="pgFill" class="primary">Fill podium from this event</button></div>
+        </div>
+        <div class="status" id="pgFillStatus"></div>
+      </div>
       <label>Event name</label>
       <input type="text" id="event" placeholder="e.g. NCBL Monthly #12">
       <label>Date</label>
@@ -15960,6 +15973,236 @@ $('photoClear').onclick = async () => {
   refreshPhoto(); scheduleRender();
 };
 $('pNoPhoto').onchange = (e) => { state.players[slot].noPhoto = e.target.checked; save(); scheduleRender(); };
+
+// ── FILL FROM A BLAST EVENT ───────────────────────────────────────────────────
+// The site already holds every battle and, for events linked to Challonge, the final
+// placements. Picking an event here fills in the event name and date, the top three names,
+// and each of their three combos, so none of it has to be retyped.
+const PG_DATA_WORKER = 'https://ncblast-data.danny61734.workers.dev';
+let pgRows = [];          // every battle row from the shared data
+let pgEvents = [];        // [{ name, battles, firstTs }] newest event first
+let pgLinks = null;       // tournament name -> Challonge record (placements), once fetched
+
+// Read the shared CSV the same way the other tools do.
+function pgParseCSV(text) {
+  const lines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+  if (lines.length < 2) return [];
+  const head = lines[0].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+  const out = [];
+  for (let i = 1; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const vals = []; let cur = '', inQ = false;
+    for (let c = 0; c < line.length; c++) {
+      if (line[c] === '"') inQ = !inQ;
+      else if (line[c] === ',' && !inQ) { vals.push(cur.trim()); cur = ''; }
+      else cur += line[c];
+    }
+    vals.push(cur.trim());
+    const row = {};
+    head.forEach((h, k) => { row[h] = vals[k] !== undefined ? vals[k].replace(/^"|"$/g, '') : ''; });
+    // the ~P~ pick-priority marker never reaches anything downstream
+    ['P1', 'P2'].forEach(k => { if ((row[k] || '').endsWith('~P~')) row[k] = row[k].slice(0, -3); });
+    out.push(row);
+  }
+  return out;
+}
+
+// A combo as NC BLAST writes it, back into its three parts. Three shapes are possible:
+// "<blade> <ratchet> <bit>", "<blade> <ratchet>" for a ratchet with the bit built in, and
+// "<blade> <bit>" for a UXE blade that has no ratchet. parseCombo only knows the first.
+const PG_RATCHETS = new Set(LISTS.ratchet);
+function comboFromName(name) {
+  const words = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  const ri = words.findIndex(w => PG_RATCHETS.has(w));
+  if (ri > 0) {
+    const ratchet = words[ri];
+    return { blade: words.slice(0, ri).join(' '), ratchet, bit: NO_BIT.has(ratchet) ? '' : words.slice(ri + 1).join(' ') };
+  }
+  // No ratchet: the longest trailing run of words that is a known bit.
+  for (let take = Math.min(3, words.length - 1); take >= 1; take--) {
+    const bit = words.slice(words.length - take).join(' ');
+    if (LISTS.bit.includes(bit)) return { blade: words.slice(0, words.length - take).join(' '), ratchet: '', bit };
+  }
+  return parseCombo(name);
+}
+
+// A player's three combos at an event: their own combo column, most used first, ties going to
+// whichever appeared earliest. The same rule the Player Report builds a deck with.
+function pgDeckFor(event, player) {
+  const lc = String(player || '').trim().toLowerCase();
+  const counts = {}, firstSeen = {};
+  pgRows.forEach(r => {
+    if ((r.Tournament || '').trim() !== event) return;
+    const ft = (r.FinishType || '').trim();
+    if ((ft === 'LER Strike' || ft === 'Launch Error') && parseInt(r.Points || '0', 10) === 0) return;
+    const isP1 = (r.P1 || '').trim().toLowerCase() === lc;
+    const isP2 = (r.P2 || '').trim().toLowerCase() === lc;
+    if (!isP1 && !isP2) return;
+    const combo = (isP1 ? r.P1Combo : r.P2Combo) || '';
+    if (!combo.trim()) return;
+    counts[combo] = (counts[combo] || 0) + 1;
+    const ts = new Date(r.Timestamp || 0).getTime();
+    if (firstSeen[combo] === undefined) firstSeen[combo] = isNaN(ts) ? 0 : ts;
+  });
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1] || (firstSeen[a[0]] || 0) - (firstSeen[b[0]] || 0))
+    .slice(0, 3).map(([c]) => c);
+}
+
+function pgPlayersAt(event) {
+  const set = new Set();
+  pgRows.forEach(r => {
+    if ((r.Tournament || '').trim() !== event) return;
+    ['P1', 'P2'].forEach(k => { const n = (r[k] || '').trim(); if (n) set.add(n); });
+  });
+  return [...set].sort((a, b) => a.localeCompare(b));
+}
+
+function pgEventDate(event) {
+  let best = null;
+  pgRows.forEach(r => {
+    if ((r.Tournament || '').trim() !== event) return;
+    const d = String(r.Timestamp || '').slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (best === null || d < best)) best = d;
+  });
+  return best;
+}
+
+// Placements come from the record the team saved for the event, read back from our own Worker.
+async function pgLoadLinks() {
+  if (pgLinks) return pgLinks;
+  try {
+    const res = await fetch(PG_DATA_WORKER + '/challonge-links');
+    const data = await res.json();
+    pgLinks = (data && data.links) ? data.links : {};
+  } catch (e) { pgLinks = {}; }
+  return pgLinks;
+}
+
+function pgRankedTop3(event) {
+  const rec = pgLinks && pgLinks[event];
+  if (!rec || !Array.isArray(rec.placements)) return null;
+  const byRank = {};
+  rec.placements.forEach(p => {
+    const rank = Number(p && p.finalRank);
+    if (p && p.name && rank >= 1 && rank <= 3 && !byRank[rank]) byRank[rank] = String(p.name).trim();
+  });
+  return (byRank[1] || byRank[2] || byRank[3]) ? [byRank[1] || '', byRank[2] || '', byRank[3] || ''] : null;
+}
+
+function pgSetStatus(msg, bad) {
+  const el = $('pgFillStatus');
+  el.textContent = msg || '';
+  el.style.color = bad ? 'var(--bad)' : 'var(--dim)';
+}
+
+function pgBuildEventList() {
+  const counts = {}, firstTs = {};
+  pgRows.forEach(r => {
+    const t = (r.Tournament || '').trim();
+    if (!t) return;
+    counts[t] = (counts[t] || 0) + 1;
+    const ts = new Date(r.Timestamp || 0).getTime();
+    const v = isNaN(ts) ? 0 : ts;
+    if (firstTs[t] === undefined || v < firstTs[t]) firstTs[t] = v;
+  });
+  pgEvents = Object.keys(counts)
+    .sort((a, b) => (firstTs[b] || 0) - (firstTs[a] || 0))
+    .map(n => ({ name: n, battles: counts[n] }));
+  const sel = $('pgEvent');
+  sel.innerHTML = '';
+  const first = document.createElement('option');
+  first.value = '';
+  first.textContent = pgEvents.length ? 'Choose an event…' : 'No events in the data yet';
+  sel.appendChild(first);
+  pgEvents.forEach(e => {
+    const o = document.createElement('option');
+    o.value = e.name; o.textContent = `${e.name} · ${e.battles} battles`;
+    sel.appendChild(o);
+  });
+}
+
+async function pgOnEventChosen() {
+  const event = $('pgEvent').value;
+  const picks = $('pgPicks');
+  if (!event) { picks.hidden = true; pgSetStatus(''); return; }
+  pgSetStatus('Looking up the placements…');
+  await pgLoadLinks();
+  const players = pgPlayersAt(event);
+  const top3 = pgRankedTop3(event);
+  [0, 1, 2].forEach(i => {
+    const sel = $('pgP' + i);
+    sel.innerHTML = '';
+    const blank = document.createElement('option');
+    blank.value = ''; blank.textContent = '— leave this slot alone —';
+    sel.appendChild(blank);
+    players.forEach(p => {
+      const o = document.createElement('option');
+      o.value = p; o.textContent = p;
+      sel.appendChild(o);
+    });
+    sel.value = (top3 && players.includes(top3[i])) ? top3[i] : '';
+  });
+  picks.hidden = false;
+  pgSetStatus(top3
+    ? 'Top three filled in from Challonge — change any of them if the record is off.'
+    : 'This event has no Challonge link, so pick the top three yourself.', !top3);
+}
+
+async function pgFillPodium() {
+  const event = $('pgEvent').value;
+  if (!event) return;
+  const chosen = [0, 1, 2].map(i => $('pgP' + i).value);
+  if (!chosen.some(Boolean)) { pgSetStatus('Pick at least one player first.', true); return; }
+  const filled = [];
+  for (let i = 0; i < 3; i++) {
+    const name = chosen[i];
+    if (!name) continue;
+    // A different person in this slot means the picture on it belongs to someone else.
+    if ((state.players[i].name || '').trim().toLowerCase() !== name.trim().toLowerCase()) {
+      await Promise.all([removeImage(photoKey(i)), removeImage(avatarKey(i))]);
+      state.players[i].discordId = '';
+      state.players[i].noPhoto = false;
+      delete state.players[i].frame;
+      delete state.players[i].photoFrame;
+    }
+    state.players[i].name = name;
+    const deck = pgDeckFor(event, name);
+    state.players[i].combos = [0, 1, 2].map(c => {
+      const parsed = deck[c] ? comboFromName(deck[c]) : null;
+      return parsed ? { blade: parsed.blade || '', ratchet: parsed.ratchet || '', bit: parsed.bit || '', colors: {} } : blankCombo();
+    });
+    filled.push({ name, combos: deck.length });
+  }
+  state.event = event;
+  $('event').value = event;
+  const date = pgEventDate(event);
+  if (date) { state.date = date; $('date').value = date; }
+  save();
+  selectSlot(slot);
+  refreshPartsSoon();
+  scheduleRender();
+  const thin = filled.filter(f => f.combos < 3).map(f => f.name);
+  pgSetStatus(`Filled ${filled.length} player${filled.length === 1 ? '' : 's'} from ${event}.`
+    + (thin.length ? ` ${thin.join(' and ')} had fewer than 3 combos recorded.` : ''), false);
+}
+
+$('pgEvent').onchange = pgOnEventChosen;
+$('pgFill').onclick = pgFillPodium;
+
+// The shared data arrives on page load and again whenever "Update tools" is used.
+function pgLoadShared(text) {
+  pgRows = text ? pgParseCSV(text) : [];
+  pgBuildEventList();
+  $('pgPicks').hidden = true;
+  pgSetStatus('');
+}
+if (window.SHARED_CSV_LISTENERS) {
+  window.SHARED_CSV_LISTENERS.push(function (text) { pgLoadShared(text); });
+  if (window.SHARED_CSV && window.SHARED_CSV.text) pgLoadShared(window.SHARED_CSV.text);
+}
 
 // ── RESET ─────────────────────────────────────────────────────────────────────
 // Clears one podium player back to empty: name, quote, Discord id, all three combos, and the
