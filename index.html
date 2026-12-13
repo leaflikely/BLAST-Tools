@@ -15077,192 +15077,305 @@ function statCard(ctx, x, y, w, h, label, value, sub) {
   }
 }
 
+// Each stat slide puts its glow and rings somewhere different, so the eye moves across the post
+// (spec v4 §3: left on slide 1, right on slide 2, the donut on slide 3).
+const STAT_FRAME = {
+  numbers: { glow: [0.24, 0.46, 0.40], ring: [300, 620] },
+  meta:    { glow: [0.74, 0.42, 0.40], ring: [800, 560] },
+  ends:    { glow: [0.77, 0.39, 0.40], ring: null },   // the donut stands in for the rings
+};
+// "BIG" in the spec: Barlow Condensed 800, line-height 0.9, letter-spacing -1px.
+function bigText(ctx, text, x, top, size, color) {
+  setFont(ctx, 800, size, BC);
+  if (color) ctx.fillStyle = color;
+  drawT(ctx, text, x, baseline(ctx, top, size * 0.9), -1);
+}
+const bigW = (ctx, text, size) => { setFont(ctx, 800, size, BC); return textW(ctx, text, -1) + 1; };
+// A label: Barlow Condensed 700, line-height 1.
+function labelText(ctx, text, x, top, size, sp, color) {
+  setFont(ctx, 700, size, BC);
+  ctx.fillStyle = color || MUTED;
+  drawT(ctx, text, x, baseline(ctx, top, size), sp);
+}
+// The grouping box used on every slide.
+function band(ctx, A, x, y, w, h) {
+  rr(ctx, x, y, w, h, 20); ctx.fillStyle = rgba(A, 0.10); ctx.fill();
+  rr(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 19.5);
+  ctx.strokeStyle = rgba(A, 0.28); ctx.lineWidth = 1; ctx.stroke();
+}
+// PPB as the spec writes it: a real minus sign, and red when it is negative.
+const ppbText = (v) => (v < 0 ? '−' + Math.abs(v).toFixed(2) : '+' + v.toFixed(2));
+const NEG = '#E0707A';
+
 async function renderDataSlide(canvas, F, kind, si, opts) {
   const W = F.W, H = F.H;
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
-  const A = GOLD, st = pgStatsFor(dataEventName());
+  const A = GOLD, st = pgStatsFor(dataEventName()), FR = STAT_FRAME[kind];
   ctx.save(); ctx.textBaseline = 'alphabetic';
 
-  // background, glow and rings, exactly as the podium slides build them
+  // background and its glow
   ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
-  const gx = W * F.glow[0], gy = H * F.glow[1];
+  const gx = W * FR.glow[0], gy = H * FR.glow[1];
   const gr = Math.max(...[[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => Math.hypot(x - gx, y - gy)));
   const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
-  g.addColorStop(0, rgba(A, 0.20)); g.addColorStop(F.glow[2], rgba(A, 0)); g.addColorStop(1, rgba(A, 0));
+  g.addColorStop(0, rgba(A, 0.20)); g.addColorStop(FR.glow[2], rgba(A, 0)); g.addColorStop(1, rgba(A, 0));
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
-  const [rcx, rcy] = F.ring;
-  const ring = (r, color, width, dash) => {
-    ctx.beginPath(); ctx.arc(rcx, rcy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
-  };
-  ring(250, rgba(A, 0.16), 3); ring(340, rgba(A, 0.10), 2, [4, 14]); ring(440, rgba(A, 0.07), 2);
 
-  const headerTop = await drawSlideHeader(ctx, F, A, 'stats');
+  // stadium rings, where this slide has them
+  if (FR.ring) {
+    const [rcx, rcy] = FR.ring;
+    const ring = (r, color, width, dash) => {
+      ctx.beginPath(); ctx.arc(rcx, rcy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+    };
+    ring(250, rgba(A, 0.30), 3); ring(340, rgba(A, 0.18), 2, [4, 14]); ring(440, rgba(A, 0.12), 2);
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(rcx, rcy, 250, Math.PI, Math.PI * 1.5); ctx.strokeStyle = A.hex; ctx.lineWidth = 8; ctx.stroke();
+    ctx.beginPath(); ctx.arc(rcx, rcy, 340, 0, Math.PI * 0.5); ctx.strokeStyle = rgba(A, 0.7); ctx.lineWidth = 5; ctx.stroke();
+    ctx.lineCap = 'butt';
+  }
+
+  await drawSlideHeader(ctx, F, A, 'stats');
   if (!st) { ctx.restore(); return; }
 
-  // section heading
-  let y = headerTop + 200 + (34);
-  setFont(ctx, 700, 16, BC); ctx.fillStyle = GOLD.hex;
-  drawT(ctx, 'EVENT REPORT', COL_LEFT, baseline(ctx, y, 18), 3.4);
-  y += 24;
-  setFont(ctx, 800, 76, BC); ctx.fillStyle = '#FFFFFF';
-  drawT(ctx, DATA_TITLE[kind], COL_LEFT, baseline(ctx, y, (76) * 0.9), -0.5);
-  y += (76) * 0.9 + (26);
+  // kicker and title sit at the same place on every stat slide
+  labelText(ctx, 'EVENT REPORT', COL_LEFT, 300, 26, 6, A.hex);
+  const titleLines = kind === 'ends' ? ['HOW BATTLES', 'ENDED'] : [DATA_TITLE[kind]];
+  titleLines.forEach((ln, k) => bigText(ctx, ln, COL_LEFT, 336 + k * 96 * 0.9, 96, '#FFFFFF'));
 
-  const CW = W - COL_LEFT * 2;
-  if (kind === 'numbers') {
-    // Fill the slide rather than leaving a hole above the footer: the cards take whatever
-    // height is left once the closing line has its share.
-    const bottomY = H - (112), typicalH = 112, gap = 16;
-    const cw = (CW - gap) / 2;
-    const ch = Math.max(150, Math.floor((bottomY - y - typicalH - gap * 2) / 2));
-    const cells = [
-      ['PLAYERS', st.players, 'on the main day'],
-      ['BATTLES', st.totalBattles, 'across all sets'],
-      ['SETS', st.totalSets, 'first to 4 points'],
-      ['COMBOS PLAYED', st.uniqueCombos, 'different builds'],
-    ];
-    cells.forEach(([l, v, sub], k) => {
-      const cx = COL_LEFT + (k % 2) * (cw + gap), cy = y + Math.floor(k / 2) * (ch + gap);
-      statCard(ctx, cx, cy, cw, ch, l, v, sub);
-    });
-    y += ch * 2 + gap * 2;
-    // a quieter second row: what a typical player's event looked like
-    setFont(ctx, 700, 15, BC); ctx.fillStyle = GOLD.hex;
-    drawT(ctx, 'THE TYPICAL PLAYER', COL_LEFT, baseline(ctx, y, 18), 2.4);
-    y += 26;
-    const line = [`${st.avgBattles} battles`, `${st.medWinPct.toFixed(1)}% wins`,
-                  `${st.medPPB >= 0 ? '+' : ''}${st.medPPB.toFixed(2)} PPB`].join('   ·   ');
-    setFont(ctx, 800, 40, BC); ctx.fillStyle = '#FFFFFF';
-    drawT(ctx, line, COL_LEFT, baseline(ctx, y, (40) * 1.1));
-    y += (40) * 1.1 + 10;
-    setFont(ctx, 600, 14, BC); ctx.fillStyle = MUTED;
-    drawT(ctx, 'MEDIAN WIN RATE AND PPB · PPB = POINTS WON MINUS LOST, PER BATTLE', COL_LEFT, baseline(ctx, y, 17), 1.4);
-  }
-
-  if (kind === 'meta') {
-    const rows = (st.combos || []).slice(0, 5);
-    if (!rows.length) {
-      setFont(ctx, 600, 24, BC); ctx.fillStyle = MUTED;
-      drawT(ctx, 'No combos were recorded at this event.', COL_LEFT, baseline(ctx, y, 28));
-    }
-    // Rows share out whatever height is left, so five combos fill both the tall and short frames.
-    const bottomY = H - (112), gap = 12, footNote = 30;
-    const rh = rows.length
-      ? Math.max(104, Math.min(150, Math.floor((bottomY - y - footNote - gap * (rows.length - 1)) / rows.length)))
-      : 132;
-    for (let k = 0; k < rows.length; k++) {
-      const c = rows[k], ry = y + k * (rh + gap);
-      rr(ctx, COL_LEFT, ry, CW, rh, 16); ctx.fillStyle = rgba(GOLD, k === 0 ? 0.14 : 0.07); ctx.fill();
-      rr(ctx, COL_LEFT + 0.5, ry + 0.5, CW - 1, rh - 1, 15.5);
-      ctx.strokeStyle = rgba(GOLD, k === 0 ? 0.45 : 0.22); ctx.lineWidth = 1; ctx.stroke();
-      // rank
-      setFont(ctx, 800, 40, BC); ctx.fillStyle = k === 0 ? GOLD.hex : 'rgba(169,177,214,0.55)';
-      drawT(ctx, String(k + 1), COL_LEFT + 18, baseline(ctx, ry + rh / 2 - (24), (40) * 1.1));
-      // the blade's picture
-      const parsed = comboFromName(c.name);
-      const L = parsed ? comboLayout({ blade: parsed.blade, ratchet: parsed.ratchet, bit: parsed.bit }) : null;
-      const picX = COL_LEFT + 58, picS = rh - 28;
-      if (L && L.parts[0] && L.parts[0].name) {
-        const bm = await tileBitmap(L.parts[0]);
-        if (bm) drawContainBox(ctx, bm, picX, ry + 14, picS, picS);
-      }
-      // combo name, wrapped to two lines at most
-      const tx = picX + picS + 18, tw = CW - (tx - COL_LEFT) - (232);
-      const nm = fitWrapped(ctx, String(c.name).toUpperCase(), 800, 30, 18, tw, 2, 0);
-      setFont(ctx, 800, nm.size, BC); ctx.fillStyle = '#FFFFFF';
-      let ny = ry + (rh - nm.lines.length * nm.size * 1.06) / 2;
-      nm.lines.forEach(ln => { drawT(ctx, ln, tx, baseline(ctx, ny, nm.size * 1.06)); ny += nm.size * 1.06; });
-      // used / win% / ppb, right-aligned in one strip
-      const stats = [['USED', c.battles], ['WIN', c.winPct.toFixed(0) + '%'],
-                     ['PPB', (c.ppb >= 0 ? '+' : '') + c.ppb.toFixed(2)]];
-      const colW = (72);
-      stats.forEach(([l, v], j) => {
-        const sx = W - COL_LEFT - (stats.length - j) * colW + 10;
-        setFont(ctx, 700, 12, BC); ctx.fillStyle = 'rgba(169,177,214,0.75)';
-        drawT(ctx, l, sx, baseline(ctx, ry + rh / 2 - 26, 14), 1.6);
-        setFont(ctx, 800, 28, BC); ctx.fillStyle = (l === 'PPB' && c.ppb < 0) ? '#E05A46' : '#FFFFFF';
-        drawT(ctx, String(v), sx, baseline(ctx, ry + rh / 2 - 6, (28) * 1.05));
-      });
-    }
-    const fy = y + rows.length * (rh + gap) + 4;
-    setFont(ctx, 600, 14, BC); ctx.fillStyle = MUTED;
-    drawT(ctx, 'MOST-USED COMBOS · PPB = POINTS WON MINUS LOST, PER BATTLE', COL_LEFT, baseline(ctx, fy, 17), 1.4);
-  }
-
-  if (kind === 'ends') {
-    // finish mix
-    const fd = st.finishData || [], ft = st.finishTotal || 0;
-    const pr0 = st.priority;
-    const hasRoll = !!(st.hasPriority && pr0 && pr0.decided > 0);
-    const bottomY = H - (112);
-    const rollH = hasRoll ? (156) : 0;
-    const barH = 56;
-    rr(ctx, COL_LEFT, y, CW, barH, 6); ctx.save(); ctx.clip();
-    let bx = COL_LEFT;
-    fd.forEach(f => {
-      const w = ft > 0 ? CW * f.count / ft : 0;
-      ctx.fillStyle = f.color; ctx.fillRect(bx, y, w, barH);
-      if (w > 56) {
-        setFont(ctx, 700, 18, BC); ctx.fillStyle = '#FFFFFF';
-        const t = `${f.label} ${Math.round(f.count / ft * 100)}%`;
-        drawT(ctx, t, bx + w / 2 - textW(ctx, t) / 2, baseline(ctx, y + barH / 2 - 12, 21));
-      }
-      bx += w;
-    });
-    ctx.restore();
-    y += barH + 14;
-    let lx = COL_LEFT;
-    fd.forEach(f => {
-      setFont(ctx, 600, 15, BC);
-      const t = `${f.type.replace(' Finish', '')} (${f.pts}pt) · ${f.count}`;
-      ctx.fillStyle = f.color; ctx.fillRect(lx, y + 4, 10, 10);
-      ctx.fillStyle = MUTED; drawT(ctx, t, lx + 16, baseline(ctx, y, 18));
-      lx += 16 + textW(ctx, t) + 22;
-    });
-    y += (46);
-
-    // stadium side
-    setFont(ctx, 700, 15, BC); ctx.fillStyle = GOLD.hex;
-    drawT(ctx, 'STADIUM SIDE', COL_LEFT, baseline(ctx, y, 18), 2.4);
-    y += 26;
-    const sB = (st.sides || []).find(x => x.side === 'B') || { battleWinPct: 0, ppb: 0, battles: 0 };
-    const sX = (st.sides || []).find(x => x.side === 'X') || { battleWinPct: 0, ppb: 0, battles: 0 };
-    const gap = 16, cw = (CW - gap) / 2;
-    const ch = Math.max(150, Math.floor(bottomY - y - rollH - (hasRoll ? 24 : 0)));
-    [['B-SIDE', sB], ['X-SIDE', sX]].forEach(([lab, sd], k) => {
-      const cx = COL_LEFT + k * (cw + gap);
-      statCard(ctx, cx, y, cw, ch, lab, sd.battleWinPct.toFixed(1) + '%',
-        `WIN RATE · ${(sd.ppb >= 0 ? '+' : '') + sd.ppb.toFixed(2)} PPB · ${sd.battles} BATTLES`);
-    });
-    y += ch + (hasRoll ? 24 : 0);
-
-    // the die roll, only for events that recorded pick priority
-    const pr = pr0;
-    if (hasRoll) {
-      setFont(ctx, 700, 15, BC); ctx.fillStyle = GOLD.hex;
-      drawT(ctx, 'DID WINNING THE DIE ROLL MATTER?', COL_LEFT, baseline(ctx, y, 18), 2.4);
-      y += 26;
-      const bh = 26;
-      rr(ctx, COL_LEFT, y, CW, bh, 5); ctx.save(); ctx.clip();
-      const wWin = CW * Math.max(0, Math.min(100, pr.matchWinPct)) / 100;
-      ctx.fillStyle = GOLD.hex; ctx.fillRect(COL_LEFT, y, wWin, bh);
-      ctx.fillStyle = 'rgba(169,177,214,0.35)'; ctx.fillRect(COL_LEFT + wWin, y, CW - wWin, bh);
-      ctx.restore();
-      ctx.fillStyle = '#FFFFFF'; ctx.fillRect(COL_LEFT + CW / 2 - 1, y, 2, bh);
-      y += bh + 12;
-      setFont(ctx, 800, 30, BC); ctx.fillStyle = '#FFFFFF';
-      drawT(ctx, `${pr.matchWinPct.toFixed(1)}% of roll winners won the match`, COL_LEFT, baseline(ctx, y, (30) * 1.05));
-      y += (30) * 1.05 + 8;
-      setFont(ctx, 600, 14, BC); ctx.fillStyle = MUTED;
-      drawT(ctx, `WHITE LINE = 50%, A COIN FLIP · ${pr.matchWins} OF ${pr.decided} FINISHED MATCHES`, COL_LEFT, baseline(ctx, y, 17), 1.4);
-    }
-  }
+  if (kind === 'numbers') statsNumbers(ctx, A, st);
+  if (kind === 'meta') await statsMeta(ctx, A, st, W, H);
+  if (kind === 'ends') statsEnds(ctx, A, st, W, H);
 
   drawFooterLine(ctx, F, si);
   ctx.restore();
 }
+
+// The five finish types, with the colours spec v4 §6 fixes for them.
+const FINISH_STYLE = {
+  Xtreme: { name: 'XTREME', color: '#F2C14E', ink: '#0E1122' },
+  Burst:  { name: 'BURST',  color: '#E08A4C', ink: '#0E1122' },
+  Over:   { name: 'OVER',   color: '#C9D3E3', ink: '#0E1122' },
+  Spin:   { name: 'SPIN',   color: '#5B6699', ink: '#FFFFFF' },
+  Own:    { name: 'OWN FINISH', color: '#B24B5A', ink: '#FFFFFF' },
+};
+
+// Slide 2 — the top combo takes the spotlight on the left with its blade big on the right,
+// then #2 to #5 as rows underneath. Spec v4 §5.
+async function statsMeta(ctx, A, st, W, H) {
+  const rows = (st.combos || []).slice(0, 5);
+  if (!rows.length) {
+    labelText(ctx, 'NO COMBOS WERE RECORDED AT THIS EVENT', COL_LEFT, 480, 26, 2, MUTED);
+    return;
+  }
+  const bladeOf = async (name) => {
+    const parsed = comboFromName(name);
+    const L = parsed ? comboLayout({ blade: parsed.blade, ratchet: parsed.ratchet, bit: parsed.bit }) : null;
+    return (L && L.parts[0] && L.parts[0].name) ? await tileBitmap(L.parts[0]) : null;
+  };
+  // hero blade, centred in the rings
+  const hero = await bladeOf(rows[0].name);
+  if (hero) {
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 40; ctx.shadowOffsetY = 20;
+    drawContainBox(ctx, hero, 610, 370, 380, 380);
+    ctx.restore();
+  }
+  // #1 block
+  let y = 470;
+  labelText(ctx, 'MOST USED COMBO', COL_LEFT, y, 26, 4, A.hex);
+  y += 26 + 18;
+  const rankW = bigW(ctx, '#1', 56);
+  bigText(ctx, '#1', COL_LEFT, y, 56, A.hex);
+  // the name sits on the #1's baseline
+  const nameX = COL_LEFT + rankW + 14, nameMax = 540 - (nameX - COL_LEFT);
+  setFont(ctx, 800, 34, BC);
+  const nmSize = fitLine(ctx, String(rows[0].name).toUpperCase(), 800, 34, 18, nameMax, 0);
+  setFont(ctx, 800, nmSize, BC); ctx.fillStyle = '#FFFFFF';
+  drawT(ctx, String(rows[0].name).toUpperCase(), nameX, baseline(ctx, y, 56 * 0.9));
+  y += 56 * 0.9 + 18;
+  // three stats in a row
+  const c0 = rows[0];
+  const trio = [['USED', String(c0.battles), '#FFFFFF'], ['WIN', c0.winPct.toFixed(0) + '%', '#FFFFFF'],
+                ['PPB', ppbText(c0.ppb), c0.ppb < 0 ? NEG : '#FFFFFF']];
+  let sx = COL_LEFT;
+  trio.forEach(([cap, val, col]) => {
+    labelText(ctx, cap, sx, y, 18, 3, MUTED);
+    bigText(ctx, val, sx, y + 18 + 6, 72, col);
+    sx += Math.max(bigW(ctx, val, 72), (setFont(ctx, 700, 18, BC), textW(ctx, cap, 3))) + 40;
+  });
+
+  // #2 to #5
+  const rowH = 92, gap = 10, top = 786, cardW = 952;
+  for (let k = 1; k < rows.length; k++) {
+    const c = rows[k], ry = top + (k - 1) * (rowH + gap), mid = ry + rowH / 2;
+    band(ctx, A, COL_LEFT, ry, cardW, rowH);
+    const x0 = COL_LEFT + 22;
+    bigText(ctx, String(k + 1), x0 + (36 - bigW(ctx, String(k + 1), 48)) / 2, mid - 48 * 0.9 / 2, 48, 'rgba(169,177,214,0.75)');
+    const bm = await bladeOf(c.name);
+    if (bm) drawContainBox(ctx, bm, x0 + 36 + 16, mid - 38, 76, 76);
+    const tx = x0 + 36 + 16 + 76 + 16;
+    const statsW = 84 * 3, avail = COL_LEFT + cardW - 22 - statsW - tx - 16;
+    setFont(ctx, 800, 32, BC);
+    const ns = fitLine(ctx, String(c.name).toUpperCase(), 800, 32, 16, avail, 0);
+    setFont(ctx, 800, ns, BC); ctx.fillStyle = '#FFFFFF';
+    drawT(ctx, String(c.name).toUpperCase(), tx, baseline(ctx, mid - ns * 0.55, ns * 1.1));
+    [['USED', String(c.battles), '#FFFFFF'], ['WIN', c.winPct.toFixed(0) + '%', '#FFFFFF'],
+     ['PPB', ppbText(c.ppb), c.ppb < 0 ? NEG : '#FFFFFF']].forEach(([cap, val, col], j) => {
+      const cx = COL_LEFT + cardW - 22 - statsW + j * 84;
+      labelText(ctx, cap, cx, mid - 24, 14, 2, MUTED);
+      bigText(ctx, val, cx, mid - 24 + 14 + 4, 34, col);
+    });
+  }
+  labelText(ctx, 'MOST-USED COMBOS · PPB = POINTS WON MINUS POINTS LOST, PER BATTLE', COL_LEFT, 1206, 18, 2, MUTED);
+}
+
+// Slide 3 — a donut of how battles ended, the side tug-of-war, and the die roll. Spec v4 §6.
+function statsEnds(ctx, A, st, W, H) {
+  const fd = (st.finishData || []).filter(f => f.count > 0);
+  const total = fd.reduce((n, f) => n + f.count, 0);
+
+  // ---- donut, 460x460 at (600,300) ----
+  const dx = 600, dy = 300, cx = dx + 230, cy = dy + 230;
+  const dring = (r, color, width, dash) => {
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+  };
+  dring(262, rgba(A, 0.22), 2, [4, 14]);
+  dring(330, rgba(A, 0.10), 2);
+  const R = 190, GAPLEN = 4;           // the spec leaves a 4px gap between segments
+  let acc = 0;
+  fd.forEach(f => {
+    const share = total > 0 ? f.count / total : 0;
+    const start = -Math.PI / 2 + (acc / Math.max(total, 1)) * Math.PI * 2;
+    const sweep = Math.max(0, share * Math.PI * 2 - GAPLEN / R);
+    if (sweep > 0) {
+      ctx.beginPath(); ctx.arc(cx, cy, R, start, start + sweep);
+      ctx.strokeStyle = (FINISH_STYLE[f.type] || { color: '#5B6699' }).color;
+      ctx.lineWidth = 58; ctx.stroke();
+    }
+    acc += f.count;
+  });
+  // the biggest slice is named in the middle
+  const top1 = fd.slice().sort((x, y) => y.count - x.count)[0];
+  if (top1) {
+    const pct = Math.round(top1.count / total * 100) + '%';
+    const nm = (FINISH_STYLE[top1.type] || { name: top1.type.toUpperCase() }).name;
+    const label = nm === 'OWN FINISH' ? nm : nm + ' FINISH';
+    const ph = 104 * 0.9, lh = 24, gap = 6;
+    const blockTop = cy - (ph + gap + lh) / 2;
+    bigText(ctx, pct, cx - bigW(ctx, pct, 104) / 2, blockTop, 104, '#FFFFFF');
+    setFont(ctx, 700, lh, BC);
+    labelText(ctx, label, cx - (textW(ctx, label, 3) - 3) / 2, blockTop + ph + gap, lh, 3, MUTED);
+  }
+
+  // ---- legend ----
+  let ly = 600;
+  fd.forEach(f => {
+    const sty = FINISH_STYLE[f.type] || { name: String(f.type).toUpperCase(), color: '#5B6699' };
+    rr(ctx, COL_LEFT, ly + 3, 18, 18, 5); ctx.fillStyle = sty.color; ctx.fill();
+    const tx = COL_LEFT + 18 + 12;
+    setFont(ctx, 700, 24, BC);
+    const head = sty.name + ' ';
+    ctx.fillStyle = '#FFFFFF';
+    drawT(ctx, head, tx, baseline(ctx, ly, 24), 1);
+    const tail = `${f.pts}PT · ${f.count} · ${Math.round(f.count / total * 100)}%`;
+    ctx.fillStyle = MUTED;
+    drawT(ctx, tail, tx + textW(ctx, head, 1), baseline(ctx, ly, 24), 1);
+    ly += 24 + 14;
+  });
+
+  // ---- stadium side ----
+  const sB = (st.sides || []).find(x => x.side === 'B') || { battleWinPct: 0, ppb: 0, battles: 0 };
+  const sX = (st.sides || []).find(x => x.side === 'X') || { battleWinPct: 0, ppb: 0, battles: 0 };
+  const bx = COL_LEFT, by = 820, bw = 952;
+  const barH = 64, rowGap = 14, padX = 28, padY = 22;
+  const bandH = padY * 2 + 26 + rowGap + barH + rowGap + 20;
+  band(ctx, A, bx, by, bw, bandH);
+  let yy = by + padY;
+  labelText(ctx, 'STADIUM SIDE', bx + padX, yy, 26, 4, A.hex);
+  const bt = `${sB.battles} BATTLES`;
+  setFont(ctx, 700, 18, BC);
+  labelText(ctx, bt, bx + bw - padX - (textW(ctx, bt, 2) - 2), yy + 6, 18, 2, MUTED);
+  yy += 26 + rowGap;
+  // tug of war
+  const inner = bw - padX * 2, bLeft = bx + padX;
+  const bPct = Math.max(0, Math.min(100, sB.battleWinPct));
+  const split = inner * bPct / 100;
+  ctx.save();
+  rr(ctx, bLeft, yy, inner, barH, 14); ctx.clip();
+  ctx.fillStyle = '#5B6699'; ctx.fillRect(bLeft, yy, split, barH);
+  ctx.fillStyle = A.hex; ctx.fillRect(bLeft + split, yy, inner - split, barH);
+  setFont(ctx, 800, 30, BC);
+  ctx.fillStyle = '#FFFFFF';
+  drawT(ctx, `B-SIDE ${sB.battleWinPct.toFixed(1)}%`, bLeft + 18, baseline(ctx, yy + barH / 2 - 15, 30));
+  const xt = `${sX.battleWinPct.toFixed(1)}% X-SIDE`;
+  ctx.fillStyle = '#0E1122';
+  drawT(ctx, xt, bLeft + inner - 18 - textW(ctx, xt), baseline(ctx, yy + barH / 2 - 15, 30));
+  ctx.restore();
+  ctx.fillStyle = '#FFFFFF'; ctx.fillRect(bLeft + inner / 2 - 1.5, yy, 3, barH);
+  yy += barH + rowGap;
+  labelText(ctx, ppbText(sB.ppb) + ' PPB', bLeft, yy, 20, 2, MUTED);
+  const midT = 'WHITE LINE = DEAD EVEN';
+  setFont(ctx, 700, 18, BC);
+  labelText(ctx, midT, bLeft + (inner - (textW(ctx, midT, 2) - 2)) / 2, yy + 1, 18, 2, MUTED);
+  const xp = ppbText(sX.ppb) + ' PPB';
+  setFont(ctx, 700, 20, BC);
+  labelText(ctx, xp, bLeft + inner - (textW(ctx, xp, 2) - 2), yy, 20, 2, MUTED);
+
+  // ---- die roll, only for events that recorded pick priority ----
+  const pr = st.priority;
+  if (!(st.hasPriority && pr && pr.decided > 0)) return;
+  let dyy = 1032;
+  labelText(ctx, 'DID WINNING THE DIE ROLL MATTER?', COL_LEFT, dyy, 26, 4, A.hex);
+  dyy += 26 + 14;
+  const dw = 952, dh = 28;
+  rr(ctx, COL_LEFT, dyy, dw, dh, 14); ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fill();
+  const fillW = dw * Math.max(0, Math.min(100, pr.matchWinPct)) / 100;
+  if (fillW > 0) { ctx.save(); rr(ctx, COL_LEFT, dyy, dw, dh, 14); ctx.clip();
+    ctx.fillStyle = A.hex; ctx.fillRect(COL_LEFT, dyy, fillW, dh); ctx.restore(); }
+  ctx.fillStyle = '#FFFFFF';
+  rr(ctx, COL_LEFT + dw / 2 - 1.5, dyy - 8, 3, 44, 2); ctx.fill();
+  dyy += dh + 14;
+  setFont(ctx, 800, 44, BC); ctx.fillStyle = '#FFFFFF';
+  drawT(ctx, `${pr.matchWinPct.toFixed(1)}% OF ROLL WINNERS WON THE MATCH`, COL_LEFT, baseline(ctx, dyy, 44));
+  dyy += 44 + 14;
+  labelText(ctx, `WHITE LINE = 50%, A COIN FLIP · ${pr.matchWins} OF ${pr.decided} FINISHED MATCHES`, COL_LEFT, dyy, 18, 2, MUTED);
+}
+
+// Slide 1 — the battle count is the hero, then three tiles. Spec v4 §4.
+function statsNumbers(ctx, A, st) {
+  const hero = String(st.totalBattles);
+  bigText(ctx, hero, COL_LEFT, 468, 300, A.hex);
+  // the word BATTLES and its caption sit on the hero's baseline, as a bottom-aligned row
+  const hx = COL_LEFT + bigW(ctx, hero, 300) + 28;
+  // flex-end: the column's bottom lines up with the hero's bottom (300 * 0.9 tall), less 22px padding
+  const heroBottom = 468 + 300 * 0.9;
+  const capH = 22, gap = 12, wordH = 104 * 0.9;
+  const colBottom = heroBottom - 22;
+  const wordTop = colBottom - capH - gap - wordH;
+  bigText(ctx, 'BATTLES', hx, wordTop, 104, '#FFFFFF');
+  labelText(ctx, 'ACROSS ALL SETS', hx, wordTop + wordH + gap, 22, 2, MUTED);
+
+  const tiles = [
+    [String(st.players), 'PLAYERS', 'ON THE MAIN DAY'],
+    [String(st.totalSets), 'SETS', 'FIRST TO 4 POINTS'],
+    [String(st.uniqueCombos), 'COMBOS', 'DIFFERENT BUILDS'],
+  ];
+  const gapX = 20, tw = (952 - gapX * 2) / 3, th = 236, top = 800;
+  tiles.forEach(([n, lab, cap], k) => {
+    const x = COL_LEFT + k * (tw + gapX);
+    band(ctx, A, x, top, tw, th);
+    // the tile's contents are bottom-aligned inside 24px of padding
+    const bottom = top + th - 24;
+    const capTop = bottom - 20, labTop = capTop - 12 - 26, numTop = labTop - 12 - 120 * 0.9;
+    bigText(ctx, n, x + 26, numTop, 120, '#FFFFFF');
+    labelText(ctx, lab, x + 26, labTop, 26, 4, A.hex);
+    labelText(ctx, cap, x + 26, capTop, 20, 2, MUTED);
+  });
+}
+
 
 // The slide header, identical on every slide (spec v4 §1): a 200x200 logo, then a column of
 // three lines — the wordmark, the event name, and a date line. The column is centred against
