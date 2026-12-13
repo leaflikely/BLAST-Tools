@@ -3407,6 +3407,9 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
           <div class="row" style="margin-top:8px"><button id="pgFill" class="primary">Fill podium from this event</button></div>
         </div>
         <div class="status" id="pgFillStatus"></div>
+        <label id="pgSlidesBox" hidden style="display:flex;gap:6px;align-items:center;font-weight:normal;margin-top:8px">
+          <input type="checkbox" id="pgSlides" checked> Add the event data slides (by the numbers, the meta, how battles ended)
+        </label>
       </div>
       <label>Event name</label>
       <input type="text" id="event" placeholder="e.g. NCBL Monthly #12">
@@ -15002,11 +15005,314 @@ async function ensureFonts() {
 
 let previewHits = []; // where each part picture is drawn on the big preview: { x, y, w, h, c, name }
 // opts.exporting: leave out combos that aren't built and anything that is only a preview hint
+// The slide header — logo, NORCAL BEYBLADE LEAGUE, event name, date, and the region/city tag.
+// Shared by the podium slides and the event-data slides so both sit on the same grid.
+// Returns headerTop, which the caller lays the rest of the slide out from.
+const COL_LEFT = 64;
+
+// ======================= event-data slides =======================
+// Three extra slides for events the league recorded data for. They carry the league's teal
+// rather than a place colour, so a reader can tell at a glance that the podium is over and
+// the event report has started.
+const TEAL = { hex: '#2EA89D', rgb: '46,168,157' };
+const DATA_KEYS = ['numbers', 'meta', 'ends'];
+const DATA_TITLE = { numbers: 'BY THE NUMBERS', meta: 'THE META', ends: 'HOW BATTLES ENDED' };
+
+const dataEventName = () => (state.dataEvent || '').trim();
+function dataSlidesOn() { return state.dataSlides !== false && !!pgStatsFor(dataEventName()); }
+function slideCount() { return 3 + (dataSlidesOn() ? DATA_KEYS.length : 0); }
+function dataKindAt(i) { return (i >= 3 && dataSlidesOn()) ? DATA_KEYS[i - 3] : null; }
+
+// The footer points at whatever comes next, in that slide's colour; the last slide asks for the follow.
+function footerFor(i) {
+  const last = slideCount() - 1;
+  if (i === last) return { text: 'FOLLOW FOR THE NEXT EVENT', hex: (i >= 3 ? TEAL : ACCENT[2]).hex };
+  if (i === 0) return { text: '2ND →', hex: ACCENT[1].hex };
+  if (i === 1) return { text: '3RD →', hex: ACCENT[2].hex };
+  if (i === 2) return { text: 'EVENT STATS →', hex: TEAL.hex };
+  return { text: DATA_TITLE[DATA_KEYS[i - 2]] + ' →', hex: TEAL.hex };
+}
+
+function drawFooterLine(ctx, F, i) {
+  const ft = footerFor(i);
+  const f = `700 26px ${BC}`, fb = normalBox(f, ft.text);
+  ctx.font = f; ctx.fillStyle = ft.hex;
+  drawT(ctx, ft.text, COL_LEFT, Math.round(F.H - 48 - fb.h) + fb.base, 3);
+}
+
+// A label above a value, the shape every stat on these slides uses.
+function statCard(ctx, x, y, w, h, label, value, sub) {
+  rr(ctx, x, y, w, h, 14); ctx.fillStyle = rgba(TEAL, 0.09); ctx.fill();
+  rr(ctx, x + 0.5, y + 0.5, w - 1, h - 1, 13.5); ctx.strokeStyle = rgba(TEAL, 0.3); ctx.lineWidth = 1; ctx.stroke();
+  setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+  drawT(ctx, label, x + 18, baseline(ctx, y + 16, 18), 2.4);
+  // The value sits in the middle of whatever room is left between the label and the sub-line,
+  // so a tall card does not look hollow.
+  const vs = Math.min(118, Math.max(54, h * 0.46));
+  const top = 38, bot = sub ? 34 : 12;
+  const vy = y + top + Math.max(0, (h - top - bot - vs * 0.95) / 2);
+  setFont(ctx, 800, vs, BC); ctx.fillStyle = '#FFFFFF';
+  drawT(ctx, String(value), x + 18, baseline(ctx, vy, vs * 0.95));
+  if (sub) {
+    setFont(ctx, 600, 15, BC); ctx.fillStyle = MUTED;
+    drawT(ctx, sub, x + 18, baseline(ctx, y + h - 30, 18), 1);
+  }
+}
+
+async function renderDataSlide(canvas, F, kind, opts) {
+  const W = F.W, H = F.H, ig = F.key === 'ig';
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
+  const A = TEAL, st = pgStatsFor(dataEventName());
+  ctx.save(); ctx.textBaseline = 'alphabetic';
+
+  // background, glow and rings, exactly as the podium slides build them
+  ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
+  const gx = W * F.glow[0], gy = H * F.glow[1];
+  const gr = Math.max(...[[0, 0], [W, 0], [0, H], [W, H]].map(([x, y]) => Math.hypot(x - gx, y - gy)));
+  const g = ctx.createRadialGradient(gx, gy, 0, gx, gy, gr);
+  g.addColorStop(0, rgba(A, 0.20)); g.addColorStop(F.glow[2], rgba(A, 0)); g.addColorStop(1, rgba(A, 0));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  const [rcx, rcy] = F.ring;
+  const ring = (r, color, width, dash) => {
+    ctx.beginPath(); ctx.arc(rcx, rcy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
+  };
+  ring(250, rgba(A, 0.16), 3); ring(340, rgba(A, 0.10), 2, [4, 14]); ring(440, rgba(A, 0.07), 2);
+
+  const headerTop = await drawSlideHeader(ctx, F, A);
+  if (!st) { ctx.restore(); return; }
+
+  // section heading
+  let y = headerTop + 200 + (ig ? 34 : 78);
+  setFont(ctx, 700, 16, BC); ctx.fillStyle = TEAL.hex;
+  drawT(ctx, 'EVENT REPORT', COL_LEFT, baseline(ctx, y, 18), 3.4);
+  y += 24;
+  setFont(ctx, 800, ig ? 76 : 90, BC); ctx.fillStyle = '#FFFFFF';
+  drawT(ctx, DATA_TITLE[kind], COL_LEFT, baseline(ctx, y, (ig ? 76 : 90) * 0.9), -0.5);
+  y += (ig ? 76 : 90) * 0.9 + (ig ? 26 : 40);
+
+  const CW = W - COL_LEFT * 2;
+  if (kind === 'numbers') {
+    // Fill the slide rather than leaving a hole above the footer: the cards take whatever
+    // height is left once the closing line has its share.
+    const bottomY = H - (ig ? 112 : 190), typicalH = ig ? 112 : 140, gap = 16;
+    const cw = (CW - gap) / 2;
+    const ch = Math.max(150, Math.floor((bottomY - y - typicalH - gap * 2) / 2));
+    const cells = [
+      ['PLAYERS', st.players, 'on the main day'],
+      ['BATTLES', st.totalBattles, 'across all sets'],
+      ['SETS', st.totalSets, 'first to 4 points'],
+      ['COMBOS PLAYED', st.uniqueCombos, 'different builds'],
+    ];
+    cells.forEach(([l, v, sub], k) => {
+      const cx = COL_LEFT + (k % 2) * (cw + gap), cy = y + Math.floor(k / 2) * (ch + gap);
+      statCard(ctx, cx, cy, cw, ch, l, v, sub);
+    });
+    y += ch * 2 + gap * 2;
+    // a quieter second row: what a typical player's event looked like
+    setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+    drawT(ctx, 'THE TYPICAL PLAYER', COL_LEFT, baseline(ctx, y, 18), 2.4);
+    y += 26;
+    const line = [`${st.avgBattles} battles`, `${st.medWinPct.toFixed(1)}% wins`,
+                  `${st.medPPB >= 0 ? '+' : ''}${st.medPPB.toFixed(2)} PPB`].join('   ·   ');
+    setFont(ctx, 800, ig ? 40 : 50, BC); ctx.fillStyle = '#FFFFFF';
+    drawT(ctx, line, COL_LEFT, baseline(ctx, y, (ig ? 40 : 50) * 1.1));
+    y += (ig ? 40 : 50) * 1.1 + 10;
+    setFont(ctx, 600, 14, BC); ctx.fillStyle = MUTED;
+    drawT(ctx, 'MEDIAN WIN RATE AND PPB · PPB = POINTS WON MINUS LOST, PER BATTLE', COL_LEFT, baseline(ctx, y, 17), 1.4);
+  }
+
+  if (kind === 'meta') {
+    const rows = (st.combos || []).slice(0, 5);
+    if (!rows.length) {
+      setFont(ctx, 600, 24, BC); ctx.fillStyle = MUTED;
+      drawT(ctx, 'No combos were recorded at this event.', COL_LEFT, baseline(ctx, y, 28));
+    }
+    // Rows share out whatever height is left, so five combos fill both the tall and short frames.
+    const bottomY = H - (ig ? 112 : 190), gap = 12, footNote = 30;
+    const rh = rows.length
+      ? Math.max(104, Math.min(ig ? 150 : 230, Math.floor((bottomY - y - footNote - gap * (rows.length - 1)) / rows.length)))
+      : 132;
+    for (let k = 0; k < rows.length; k++) {
+      const c = rows[k], ry = y + k * (rh + gap);
+      rr(ctx, COL_LEFT, ry, CW, rh, 16); ctx.fillStyle = rgba(TEAL, k === 0 ? 0.14 : 0.07); ctx.fill();
+      rr(ctx, COL_LEFT + 0.5, ry + 0.5, CW - 1, rh - 1, 15.5);
+      ctx.strokeStyle = rgba(TEAL, k === 0 ? 0.45 : 0.22); ctx.lineWidth = 1; ctx.stroke();
+      // rank
+      setFont(ctx, 800, ig ? 40 : 50, BC); ctx.fillStyle = k === 0 ? TEAL.hex : 'rgba(169,177,214,0.55)';
+      drawT(ctx, String(k + 1), COL_LEFT + 18, baseline(ctx, ry + rh / 2 - (ig ? 24 : 30), (ig ? 40 : 50) * 1.1));
+      // the blade's picture
+      const parsed = comboFromName(c.name);
+      const L = parsed ? comboLayout({ blade: parsed.blade, ratchet: parsed.ratchet, bit: parsed.bit }) : null;
+      const picX = COL_LEFT + 58, picS = rh - 28;
+      if (L && L.parts[0] && L.parts[0].name) {
+        const bm = await tileBitmap(L.parts[0]);
+        if (bm) drawContainBox(ctx, bm, picX, ry + 14, picS, picS);
+      }
+      // combo name, wrapped to two lines at most
+      const tx = picX + picS + 18, tw = CW - (tx - COL_LEFT) - (ig ? 232 : 300);
+      const nm = fitWrapped(ctx, String(c.name).toUpperCase(), 800, ig ? 30 : 38, 18, tw, 2, 0);
+      setFont(ctx, 800, nm.size, BC); ctx.fillStyle = '#FFFFFF';
+      let ny = ry + (rh - nm.lines.length * nm.size * 1.06) / 2;
+      nm.lines.forEach(ln => { drawT(ctx, ln, tx, baseline(ctx, ny, nm.size * 1.06)); ny += nm.size * 1.06; });
+      // used / win% / ppb, right-aligned in one strip
+      const stats = [['USED', c.battles], ['WIN', c.winPct.toFixed(0) + '%'],
+                     ['PPB', (c.ppb >= 0 ? '+' : '') + c.ppb.toFixed(2)]];
+      const colW = (ig ? 72 : 94);
+      stats.forEach(([l, v], j) => {
+        const sx = W - COL_LEFT - (stats.length - j) * colW + 10;
+        setFont(ctx, 700, 12, BC); ctx.fillStyle = 'rgba(169,177,214,0.75)';
+        drawT(ctx, l, sx, baseline(ctx, ry + rh / 2 - 26, 14), 1.6);
+        setFont(ctx, 800, ig ? 28 : 34, BC); ctx.fillStyle = (l === 'PPB' && c.ppb < 0) ? '#E05A46' : '#FFFFFF';
+        drawT(ctx, String(v), sx, baseline(ctx, ry + rh / 2 - 6, (ig ? 28 : 34) * 1.05));
+      });
+    }
+    const fy = y + rows.length * (rh + gap) + 4;
+    setFont(ctx, 600, 14, BC); ctx.fillStyle = MUTED;
+    drawT(ctx, 'MOST-USED COMBOS · PPB = POINTS WON MINUS LOST, PER BATTLE', COL_LEFT, baseline(ctx, fy, 17), 1.4);
+  }
+
+  if (kind === 'ends') {
+    // finish mix
+    const fd = st.finishData || [], ft = st.finishTotal || 0;
+    const pr0 = st.priority;
+    const hasRoll = !!(st.hasPriority && pr0 && pr0.decided > 0);
+    const bottomY = H - (ig ? 112 : 190);
+    const rollH = hasRoll ? (ig ? 156 : 190) : 0;
+    const barH = ig ? 56 : 70;
+    rr(ctx, COL_LEFT, y, CW, barH, 6); ctx.save(); ctx.clip();
+    let bx = COL_LEFT;
+    fd.forEach(f => {
+      const w = ft > 0 ? CW * f.count / ft : 0;
+      ctx.fillStyle = f.color; ctx.fillRect(bx, y, w, barH);
+      if (w > 56) {
+        setFont(ctx, 700, 18, BC); ctx.fillStyle = '#FFFFFF';
+        const t = `${f.label} ${Math.round(f.count / ft * 100)}%`;
+        drawT(ctx, t, bx + w / 2 - textW(ctx, t) / 2, baseline(ctx, y + barH / 2 - 12, 21));
+      }
+      bx += w;
+    });
+    ctx.restore();
+    y += barH + 14;
+    let lx = COL_LEFT;
+    fd.forEach(f => {
+      setFont(ctx, 600, 15, BC);
+      const t = `${f.type.replace(' Finish', '')} (${f.pts}pt) · ${f.count}`;
+      ctx.fillStyle = f.color; ctx.fillRect(lx, y + 4, 10, 10);
+      ctx.fillStyle = MUTED; drawT(ctx, t, lx + 16, baseline(ctx, y, 18));
+      lx += 16 + textW(ctx, t) + 22;
+    });
+    y += (ig ? 46 : 58);
+
+    // stadium side
+    setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+    drawT(ctx, 'STADIUM SIDE', COL_LEFT, baseline(ctx, y, 18), 2.4);
+    y += 26;
+    const sB = (st.sides || []).find(x => x.side === 'B') || { battleWinPct: 0, ppb: 0, battles: 0 };
+    const sX = (st.sides || []).find(x => x.side === 'X') || { battleWinPct: 0, ppb: 0, battles: 0 };
+    const gap = 16, cw = (CW - gap) / 2;
+    const ch = Math.max(150, Math.floor(bottomY - y - rollH - (hasRoll ? 24 : 0)));
+    [['B-SIDE', sB], ['X-SIDE', sX]].forEach(([lab, sd], k) => {
+      const cx = COL_LEFT + k * (cw + gap);
+      statCard(ctx, cx, y, cw, ch, lab, sd.battleWinPct.toFixed(1) + '%',
+        `WIN RATE · ${(sd.ppb >= 0 ? '+' : '') + sd.ppb.toFixed(2)} PPB · ${sd.battles} BATTLES`);
+    });
+    y += ch + (hasRoll ? 24 : 0);
+
+    // the die roll, only for events that recorded pick priority
+    const pr = pr0;
+    if (hasRoll) {
+      setFont(ctx, 700, 15, BC); ctx.fillStyle = TEAL.hex;
+      drawT(ctx, 'DID WINNING THE DIE ROLL MATTER?', COL_LEFT, baseline(ctx, y, 18), 2.4);
+      y += 26;
+      const bh = ig ? 26 : 34;
+      rr(ctx, COL_LEFT, y, CW, bh, 5); ctx.save(); ctx.clip();
+      const wWin = CW * Math.max(0, Math.min(100, pr.matchWinPct)) / 100;
+      ctx.fillStyle = TEAL.hex; ctx.fillRect(COL_LEFT, y, wWin, bh);
+      ctx.fillStyle = 'rgba(169,177,214,0.35)'; ctx.fillRect(COL_LEFT + wWin, y, CW - wWin, bh);
+      ctx.restore();
+      ctx.fillStyle = '#FFFFFF'; ctx.fillRect(COL_LEFT + CW / 2 - 1, y, 2, bh);
+      y += bh + 12;
+      setFont(ctx, 800, ig ? 30 : 38, BC); ctx.fillStyle = '#FFFFFF';
+      drawT(ctx, `${pr.matchWinPct.toFixed(1)}% of roll winners won the match`, COL_LEFT, baseline(ctx, y, (ig ? 30 : 38) * 1.05));
+      y += (ig ? 30 : 38) * 1.05 + 8;
+      setFont(ctx, 600, 14, BC); ctx.fillStyle = MUTED;
+      drawT(ctx, `WHITE LINE = 50%, A COIN FLIP · ${pr.matchWins} OF ${pr.decided} FINISHED MATCHES`, COL_LEFT, baseline(ctx, y, 17), 1.4);
+    }
+  }
+
+  drawFooterLine(ctx, F, DATA_KEYS.indexOf(kind) + 3);
+  ctx.restore();
+}
+
+async function drawSlideHeader(ctx, F, A) {
+  const ig = F.key === 'ig', W = F.W;
+    // 6. header: logo + NORCAL BEYBLADE LEAGUE / event / date, and the region + city tag on the right
+    const headerTop = ig ? 56 : 150, colLeft = 64;
+    // Region + city (not in the v3 spec; added Dec 2026). Right-aligned, lined up with the header's first two
+    // lines so both sides share one grid. Kept clear of the app UI: on Instagram it starts below the carousel
+    // counter ("1/3", top-right) and stays above the rank text; on TikTok it stays inside the text-safe zone
+    // (x ≤ 940) and below the search icon.
+    const loc = { region: String(state.region || '').trim().toUpperCase(), city: String(state.city || '').trim().toUpperCase() };
+    // Instagram: the city sits closer under the region (gap = cityGap from the region's baseline) so it clears the "1ST" by ~16px
+    const locStyle = ig ? { right: 1016, rSize: 22, rSp: 3, cSize: 26, maxW: 400, cityGap: 30 } : { right: 940, rSize: 26, rSp: 5, cSize: 36, maxW: 300 };
+    let locW = 0;
+    if (loc.region || loc.city) {
+      setFont(ctx, 700, locStyle.rSize, BC);
+      loc.rS = loc.region ? fitLine(ctx, loc.region, 700, locStyle.rSize, 14, locStyle.maxW, locStyle.rSp) : 0;
+      const rw = loc.region ? textW(ctx, loc.region, locStyle.rSp) - locStyle.rSp : 0; // the last letter's spacing isn't ink
+      setFont(ctx, 800, locStyle.cSize, BC);
+      loc.cS = loc.city ? fitLine(ctx, loc.city, 800, locStyle.cSize, 18, locStyle.maxW, 0.5) : 0;
+      const cw = loc.city ? textW(ctx, loc.city, 0.5) - 0.5 : 0;
+      locW = Math.max(rw, cw);
+    }
+    {
+      const logo = await logoImage();
+      if (logo) drawContainBox(ctx, logo, colLeft, headerTop, 200, 200);
+      const tx = colLeft + 200 + 18;
+      // TikTok's header shares its row with the location tag: leave a 32px gap
+      const maxW = ig ? 520 - 218 : Math.min(876 - 218, locW ? locStyle.right - 32 - locW - tx : 876 - 218);
+      const wm = ig ? { size: 22, sp: 3 } : { size: 26, sp: 5 };
+      const evSizeMax = ig ? 40 : 44;
+      const ev = String(state.event || 'TOURNAMENT').toUpperCase();
+      setFont(ctx, 800, evSizeMax, BC);
+      const evSize = fitLine(ctx, ev, 800, evSizeMax, 20, maxW, 0.5);
+      const dl = dateLine(ig);
+      const dateFont = `600 20px ${INTER}`;
+      const dateBox = normalBox(dateFont, dl || 'Hg'), dateH = dateBox.h;
+      const colH = wm.size + 6 + evSize + 6 + dateH;
+      let y = headerTop + (200 - colH) / 2;
+      ctx.fillStyle = '#FFFFFF';
+      setFont(ctx, 700, wm.size, BC); const wmBase = baseline(ctx, y, wm.size); drawT(ctx, 'NORCAL BEYBLADE LEAGUE', tx, wmBase, wm.sp);
+      y += wm.size + 6;
+      setFont(ctx, 800, evSize, BC); const evBase = baseline(ctx, y, evSize); drawT(ctx, ev, tx, evBase, 0.5);
+      y += evSize + 6;
+      if (dl) { ctx.font = dateFont; ctx.fillStyle = MUTED; drawT(ctx, dl, tx, Math.round(y) + dateBox.base, 1); }
+      // location tag: region on the wordmark's baseline, city on the event name's baseline (one grid across the slide)
+      if (locW) {
+        if (loc.region) {
+          setFont(ctx, 700, loc.rS, BC); ctx.fillStyle = A.hex;
+          drawT(ctx, loc.region, locStyle.right - (textW(ctx, loc.region, locStyle.rSp) - locStyle.rSp), wmBase, locStyle.rSp);
+        }
+        if (loc.city) {
+          setFont(ctx, 800, loc.cS, BC); ctx.fillStyle = '#FFFFFF';
+          // only a city: it takes the top line so the tag stays tucked under the corner UI zone
+          const cityBase = !loc.region ? wmBase + (loc.cS - wm.size) * 0.7 : (locStyle.cityGap ? wmBase + locStyle.cityGap : evBase);
+          drawT(ctx, loc.city, locStyle.right - (textW(ctx, loc.city, 0.5) - 0.5), cityBase, 0.5);
+        }
+      }
+    }
+  return headerTop;
+}
+
 async function renderSlide(canvas, i, fk = state.format, opts = {}) {
   const F = fmtOf(fk), ig = F.key === 'ig';
   const W = F.W, H = F.H;
   if (canvas.width !== W) canvas.width = W;
   if (canvas.height !== H) canvas.height = H;
+  const dataKind = dataKindAt(i);
+  if (dataKind) { await renderDataSlide(canvas, F, dataKind, opts); return; }
   const ctx = canvas.getContext('2d');
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   const A = ACCENT[i], pl = state.players[i], hits = [], exp = !!opts.exporting;
@@ -15077,62 +15383,8 @@ async function renderSlide(canvas, i, fk = state.format, opts = {}) {
   if (ig) fade(H - 240, 240);
   else { fade(880, 260); ctx.fillStyle = BG; ctx.fillRect(0, 1140, W, H - 1140); }
 
-  // 6. header: logo + NORCAL BEYBLADE LEAGUE / event / date, and the region + city tag on the right
-  const headerTop = ig ? 56 : 150, colLeft = 64;
-  // Region + city (not in the v3 spec; added Dec 2026). Right-aligned, lined up with the header's first two
-  // lines so both sides share one grid. Kept clear of the app UI: on Instagram it starts below the carousel
-  // counter ("1/3", top-right) and stays above the rank text; on TikTok it stays inside the text-safe zone
-  // (x ≤ 940) and below the search icon.
-  const loc = { region: String(state.region || '').trim().toUpperCase(), city: String(state.city || '').trim().toUpperCase() };
-  // Instagram: the city sits closer under the region (gap = cityGap from the region's baseline) so it clears the "1ST" by ~16px
-  const locStyle = ig ? { right: 1016, rSize: 22, rSp: 3, cSize: 26, maxW: 400, cityGap: 30 } : { right: 940, rSize: 26, rSp: 5, cSize: 36, maxW: 300 };
-  let locW = 0;
-  if (loc.region || loc.city) {
-    setFont(ctx, 700, locStyle.rSize, BC);
-    loc.rS = loc.region ? fitLine(ctx, loc.region, 700, locStyle.rSize, 14, locStyle.maxW, locStyle.rSp) : 0;
-    const rw = loc.region ? textW(ctx, loc.region, locStyle.rSp) - locStyle.rSp : 0; // the last letter's spacing isn't ink
-    setFont(ctx, 800, locStyle.cSize, BC);
-    loc.cS = loc.city ? fitLine(ctx, loc.city, 800, locStyle.cSize, 18, locStyle.maxW, 0.5) : 0;
-    const cw = loc.city ? textW(ctx, loc.city, 0.5) - 0.5 : 0;
-    locW = Math.max(rw, cw);
-  }
-  {
-    const logo = await logoImage();
-    if (logo) drawContainBox(ctx, logo, colLeft, headerTop, 200, 200);
-    const tx = colLeft + 200 + 18;
-    // TikTok's header shares its row with the location tag: leave a 32px gap
-    const maxW = ig ? 520 - 218 : Math.min(876 - 218, locW ? locStyle.right - 32 - locW - tx : 876 - 218);
-    const wm = ig ? { size: 22, sp: 3 } : { size: 26, sp: 5 };
-    const evSizeMax = ig ? 40 : 44;
-    const ev = String(state.event || 'TOURNAMENT').toUpperCase();
-    setFont(ctx, 800, evSizeMax, BC);
-    const evSize = fitLine(ctx, ev, 800, evSizeMax, 20, maxW, 0.5);
-    const dl = dateLine(ig);
-    const dateFont = `600 20px ${INTER}`;
-    const dateBox = normalBox(dateFont, dl || 'Hg'), dateH = dateBox.h;
-    const colH = wm.size + 6 + evSize + 6 + dateH;
-    let y = headerTop + (200 - colH) / 2;
-    ctx.fillStyle = '#FFFFFF';
-    setFont(ctx, 700, wm.size, BC); const wmBase = baseline(ctx, y, wm.size); drawT(ctx, 'NORCAL BEYBLADE LEAGUE', tx, wmBase, wm.sp);
-    y += wm.size + 6;
-    setFont(ctx, 800, evSize, BC); const evBase = baseline(ctx, y, evSize); drawT(ctx, ev, tx, evBase, 0.5);
-    y += evSize + 6;
-    if (dl) { ctx.font = dateFont; ctx.fillStyle = MUTED; drawT(ctx, dl, tx, Math.round(y) + dateBox.base, 1); }
-    // location tag: region on the wordmark's baseline, city on the event name's baseline (one grid across the slide)
-    if (locW) {
-      if (loc.region) {
-        setFont(ctx, 700, loc.rS, BC); ctx.fillStyle = A.hex;
-        drawT(ctx, loc.region, locStyle.right - (textW(ctx, loc.region, locStyle.rSp) - locStyle.rSp), wmBase, locStyle.rSp);
-      }
-      if (loc.city) {
-        setFont(ctx, 800, loc.cS, BC); ctx.fillStyle = '#FFFFFF';
-        // only a city: it takes the top line so the tag stays tucked under the corner UI zone
-        const cityBase = !loc.region ? wmBase + (loc.cS - wm.size) * 0.7 : (locStyle.cityGap ? wmBase + locStyle.cityGap : evBase);
-        drawT(ctx, loc.city, locStyle.right - (textW(ctx, loc.city, 0.5) - 0.5), cityBase, 0.5);
-      }
-    }
-  }
-
+  // 6. header (shared with the event-data slides)
+  const headerTop = await drawSlideHeader(ctx, F, A);
   // 7. name + quote
   let y = ig ? headerTop + 200 + 28 : 700;
   {
@@ -15140,7 +15392,7 @@ async function renderSlide(canvas, i, fk = state.format, opts = {}) {
     setFont(ctx, 800, 150, BC);
     const ns = fitLine(ctx, nm, 800, 150, 100, 520, -1, 2);
     ctx.fillStyle = '#FFFFFF';
-    drawT(ctx, nm, colLeft, baseline(ctx, y, ns * 0.9), -1);
+    drawT(ctx, nm, COL_LEFT, baseline(ctx, y, ns * 0.9), -1);
     y += ns * 0.9;
     const qt = String(pl.quote || '').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
     if (qt) {
@@ -15149,7 +15401,7 @@ async function renderSlide(canvas, i, fk = state.format, opts = {}) {
       const lines = wrapGreedy(ctx, ('“' + qt + '”').split(/\s+/), 520, 0);
       y += 8;
       ctx.fillStyle = A.hex;
-      lines.forEach((ln, k) => drawT(ctx, ln, colLeft, baseline(ctx, y + k * qlh, qlh)));
+      lines.forEach((ln, k) => drawT(ctx, ln, COL_LEFT, baseline(ctx, y + k * qlh, qlh)));
       y += lines.length * qlh;
     }
   }
@@ -15213,11 +15465,8 @@ async function renderSlide(canvas, i, fk = state.format, opts = {}) {
       }
       y += bh + 16;
     }
-    // 9. footer: the next place, in the next place's color
-    const ft = FOOTER[i];
-    const ff = `700 26px ${BC}`, fb = normalBox(ff, ft.text);
-    ctx.font = ff; ctx.fillStyle = ACCENT[ft.color].hex;
-    drawT(ctx, ft.text, 64, Math.round(H - 48 - fb.h) + fb.base, 3);
+    // 9. footer: points at whatever slide comes next (see footerFor)
+    drawFooterLine(ctx, F, i);
   } else {
     const cardW = (876 - 24) / 3, inner = cardW - 20, half = (inner - 8) / 2;
     // all cards share one height (grid rows stretch); part labels may shrink, so measure them first
@@ -15277,13 +15526,34 @@ big.addEventListener('click', (e) => {
   const hit = previewHits.find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
   if (hit) openColors(hit.c, hit.name);
 });
-const thumbs = [0, 1, 2].map((i) => {
-  const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
-  c.title = PLACES[i].short + ' place';
-  c.onclick = () => selectSlot(i);
-  $('thumbs').appendChild(c);
-  return c;
-});
+// One thumbnail per slide. The podium is always three; the event-data slides come and go with
+// the data, so the strip is rebuilt whenever the count changes.
+let view = 0;                 // the slide on the big preview (a podium slot, or a data slide)
+const thumbs = [];
+const slideTitle = (i) => (i < 3 ? PLACES[i].short + ' place' : DATA_TITLE[DATA_KEYS[i - 3]]);
+function syncThumbs() {
+  const want = slideCount();
+  while (thumbs.length < want) {
+    const c = document.createElement('canvas'); c.width = 1080; c.height = 1350;
+    const idx = thumbs.length;
+    c.onclick = () => selectView(idx);
+    $('thumbs').appendChild(c);
+    thumbs.push(c);
+  }
+  while (thumbs.length > want) { const c = thumbs.pop(); c.remove(); }
+  thumbs.forEach((c, i) => { c.title = slideTitle(i); c.classList.toggle('tt', state.format === 'tt'); });
+  if (view >= want) view = Math.max(0, want - 1);
+  paintDownloadLabels();
+  const box = $('pgSlidesBox');
+  if (box) box.hidden = !pgStatsFor(dataEventName());
+}
+// Show a slide. A podium slide also switches the editor to that player; a data slide leaves it be.
+function selectView(v) {
+  if (v < 3) { selectSlot(v); return; }
+  view = v;
+  thumbs.forEach((c, i) => c.classList.toggle('on', i === v));
+  scheduleRender();
+}
 let renderTimer = null, rendering = false, again = false;
 function scheduleRender() {
   clearTimeout(renderTimer);
@@ -15303,10 +15573,11 @@ async function doRender() {
   if (rendering) { again = true; return; }
   rendering = true;
   try {
-    await renderSlide(big, slot);
-    for (let i = 0; i < 3; i++) {
+    syncThumbs();
+    await renderSlide(big, view);
+    for (let i = 0; i < thumbs.length; i++) {
       const t = thumbs[i];
-      t.classList.toggle('on', i === slot);
+      t.classList.toggle('on', i === view);
       await renderSlide(t, i);
     }
   } catch (e) { console.error(e); }
@@ -15983,6 +16254,23 @@ let pgRows = [];          // every battle row from the shared data
 let pgEvents = [];        // [{ name, battles, firstTs }] newest event first
 let pgLinks = null;       // tournament name -> Challonge record (placements), once fetched
 
+// Stats for the event-data slides come from the Tournament Recap's own engine
+// (tr_computeTournamentStats), so a number on a slide can never disagree with the number on
+// the recap page. Cached per event, since the slides redraw often.
+let pgStatsCache = { event: null, stats: null };
+function pgStatsFor(event) {
+  if (!event || !pgRows.length) return null;
+  if (pgStatsCache.event === event) return pgStatsCache.stats;
+  let stats = null;
+  try {
+    if (typeof tr_computeTournamentStats === 'function') {
+      stats = tr_computeTournamentStats(pgRows, event, state.players[0] && state.players[0].name || '');
+    }
+  } catch (e) { console.error('Podium: could not work out the event stats', e); stats = null; }
+  pgStatsCache = { event, stats };
+  return stats;
+}
+
 // Read the shared CSV the same way the other tools do.
 function pgParseCSV(text) {
   const lines = String(text || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
@@ -16177,6 +16465,7 @@ async function pgFillPodium() {
     filled.push({ name, combos: deck.length });
   }
   state.event = event;
+  state.dataEvent = event;   // which event the data slides read their numbers from
   $('event').value = event;
   const date = pgEventDate(event);
   if (date) { state.date = date; $('date').value = date; }
@@ -16191,10 +16480,13 @@ async function pgFillPodium() {
 
 $('pgEvent').onchange = pgOnEventChosen;
 $('pgFill').onclick = pgFillPodium;
+$('pgSlides').onchange = (e) => { state.dataSlides = e.target.checked; save(); scheduleRender(); };
 
 // The shared data arrives on page load and again whenever "Update tools" is used.
 function pgLoadShared(text) {
-  pgRows = text ? pgParseCSV(text) : [];
+  // The recap's parser is used when it is there, because it also records who had pick priority.
+  pgRows = text ? ((typeof tr_parseCSV === 'function') ? tr_parseCSV(text) : pgParseCSV(text)) : [];
+  pgStatsCache = { event: null, stats: null };
   pgBuildEventList();
   $('pgPicks').hidden = true;
   pgSetStatus('');
@@ -16228,6 +16520,7 @@ $('resetAll').onclick = async () => {
 
 function selectSlot(i) {
   slot = i;
+  view = i;
   [...$('tabs').children].forEach((b, k) => b.classList.toggle('on', k === i));
   const pl = state.players[i];
   $('pName').value = pl.name; $('pQuote').value = pl.quote || ''; $('pDiscord').value = pl.discordId || '';
@@ -16551,7 +16844,10 @@ $('adminRun').onclick = async () => {
 // ======================= downloads =======================
 function fileName(i, fk) {
   const clean = (s) => String(s || '').replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, '-');
-  return [clean(state.event) || 'podium', PLACES[i].short.toLowerCase(), clean(state.players[i].name)].filter(Boolean).join('_') + '_' + fmtOf(fk).file + '.png';
+  const ev = clean(state.event) || 'podium';
+  const kind = dataKindAt(i);
+  if (kind) return [ev, 'stats', kind].join('_') + '_' + fmtOf(fk).file + '.png';
+  return [ev, PLACES[i].short.toLowerCase(), clean(state.players[i].name)].filter(Boolean).join('_') + '_' + fmtOf(fk).file + '.png';
 }
 async function downloadSlot(i, fk = state.format) {
   await ensureFonts(); // a slide saved before the fonts load would use a fallback font
@@ -16563,16 +16859,24 @@ async function downloadSlot(i, fk = state.format) {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-$('dlOne').onclick = () => downloadSlot(slot);
-$('dlFmt').onclick = async () => { for (let i = 0; i < 3; i++) { await downloadSlot(i); await new Promise((r) => setTimeout(r, 400)); } };
+$('dlOne').onclick = () => downloadSlot(view);
+$('dlFmt').onclick = async () => { const n = slideCount(); for (let i = 0; i < n; i++) { await downloadSlot(i); await new Promise((r) => setTimeout(r, 400)); } };
 $('dlAll').onclick = async () => {
-  for (const fk of ['ig', 'tt']) for (let i = 0; i < 3; i++) { await downloadSlot(i, fk); await new Promise((r) => setTimeout(r, 400)); }
+  const n = slideCount();
+  for (const fk of ['ig', 'tt']) for (let i = 0; i < n; i++) { await downloadSlot(i, fk); await new Promise((r) => setTimeout(r, 400)); }
 };
+// The buttons say how many slides there actually are.
+function paintDownloadLabels() {
+  const n = slideCount();
+  $('dlFmt').textContent = `Download all ${n} (this format)`;
+  $('dlAll').textContent = `Download all ${n * 2}`;
+}
 
 // ======================= start =======================
 (async () => {
   await ensureFonts();
   paintFormat();
+  $('pgSlides').checked = state.dataSlides !== false;
   await loadSiteParts();
   try { await loadColorIndex(); } catch (e) {}
   selectSlot(0);
