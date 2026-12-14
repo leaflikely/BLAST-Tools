@@ -8089,7 +8089,7 @@ function rg_buildReportHTML(playerName) {
   <title>${stem}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700;800;900&family=IBM+Plex+Mono:wght@400;500;600&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,600&family=Inter:wght@500;600;700&display=swap" rel="stylesheet">
   <style>
 ${allStyles}
     body{
@@ -8117,7 +8117,8 @@ ${allStyles}
   return { html, stem };
 }
 
-function rg_downloadReportHTML() {
+async function rg_downloadReportHTML() {
+  try { await window.rg_reportAssetsReady; } catch (e) {} // fonts + blade pictures in place first
   const { html, stem } = rg_buildReportHTML();
   const blob = new Blob([html], {type:'text/html;charset=utf-8'});
   const url = URL.createObjectURL(blob);
@@ -8418,11 +8419,13 @@ function rg_buildLinkSlug(playerName, tournamentName) {
   return namePart + '-' + eventPart;
 }
 
-// Resolves after React has painted the newly rendered report.
+// Resolves after the report's fonts and blade pictures are in and React has painted it.
 function rg_waitForPaint() {
-  return new Promise(function(resolve) {
-    requestAnimationFrame(function() {
-      requestAnimationFrame(function() { setTimeout(resolve, 150); });
+  return Promise.resolve(window.rg_reportAssetsReady).catch(function(){}).then(function(){
+    return new Promise(function(resolve) {
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() { setTimeout(resolve, 150); });
+      });
     });
   });
 }
@@ -8446,8 +8449,8 @@ async function rg_getShareableLink() {
 
       if (players.length > 1) {
         renderReportInto(window.__reportRoot, rg_COMPUTED_STATS[player]);
-        await rg_waitForPaint();
       }
+      await rg_waitForPaint();
 
       try {
         const { html, stem } = rg_buildReportHTML(player);
@@ -8572,11 +8575,13 @@ function rg_buildFileStem(playerName, tournamentName) {
   return namePart + eventPart;
 }
 
-// Waits two paint frames + 150 ms buffer so React has fully painted before window.print()
+// Waits for the report's fonts and blade pictures, then two paint frames + 150 ms, before window.print()
 function rg_waitForPaintThenPrint() {
-  requestAnimationFrame(function() {
+  Promise.resolve(window.rg_reportAssetsReady).catch(function(){}).then(function(){
     requestAnimationFrame(function() {
-      setTimeout(function(){ window.print(); }, 150);
+      requestAnimationFrame(function() {
+        setTimeout(function(){ window.print(); }, 150);
+      });
     });
   });
 }
@@ -9494,1273 +9499,1048 @@ function rg_computeAllArchetypes(allRows, tournament, allReportData) {
 <script type="text/babel">
 // ═══ PLAYER REPORT GENERATOR TOOL — REACT/JSX (namespaced with rg_ prefix) ═══
 
-const rg_TOTAL_PAGES = 7;
-// Section number shown as §NN: the page the section starts on, so it always runs in order.
-const rg_secNum=(n,fb)=>n?String(n).padStart(2,'0'):fb;
-const rg_thS=(w,align='right')=>({textAlign:align,padding:'7px 6px',fontFamily:"'IBM Plex Mono',monospace",fontSize:9,fontWeight:600,letterSpacing:'0.14em',textTransform:'uppercase',color:'var(--ink-dim)',width:typeof w==='number'?w:w});
-const rg_tdS={padding:'8px 6px',textAlign:'right',fontVariantNumeric:'tabular-nums',fontFamily:"'IBM Plex Mono',monospace",color:'var(--ink)',fontSize:10.5};
+// ═══ PLAYER REPORT — PAGES (template spec v1, Dec 2026) ═══════════════════════
+// Dark navy + gold report that matches the NCBL podium graphics. Page order:
+//   Player Card · Overview · The Deck · Vs the Field (only when a combo has peers) ·
+//   Battle Dynamics · Style Profile (only when the player has an archetype) ·
+//   Pressure · Match Recap (1+ pages).
+// Every page is 816×1056 with all layout in inline styles, so the HTML export and
+// printing work straight from the rendered pages (see rg_buildReportHTML).
+// Fonts: Barlow Condensed + Inter only. Colors: RG_C below — gold = the player and
+// good results, silver = other players, rose = losses and negatives.
 
-function RgSL({children,style}){return <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5,letterSpacing:'0.18em',textTransform:'uppercase',color:'var(--ink-dim)',fontWeight:500,...style}}>{children}</div>;}
-function RgSV({children,size='lg',style}){const sz={xl:72,lg:44,md:28,sm:20};return <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:sz[size],fontWeight:700,lineHeight:0.95,letterSpacing:'-0.02em',color:'var(--ink)',fontVariantNumeric:'tabular-nums',...style}}>{children}</div>;}
-function RgST({num,title,sub}){return(<div style={{display:'flex',alignItems:'baseline',gap:16,borderBottom:'2px solid var(--ink)',paddingBottom:10,marginBottom:20}}><div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:10,letterSpacing:'0.2em',color:'var(--accent)',fontWeight:700}}>&sect;{num}</div><h2 style={{margin:0,fontFamily:"'Space Grotesk',system-ui",fontSize:22,fontWeight:700,letterSpacing:'-0.01em',color:'var(--ink)'}}>{title}</h2>{sub&&<div style={{marginLeft:'auto',fontFamily:"'IBM Plex Mono',monospace",fontSize:10,letterSpacing:'0.1em',color:'var(--ink-faint)',textTransform:'uppercase'}}>{sub}</div>}</div>);}
+const RG_C={bg:'#0E1122',text:'#FFFFFF',muted:'#A9B1D6',gold:'#F2C14E',silver:'#C9D3E3',bronze:'#E08A4C',blue:'#5B6699',rose:'#E0707A',own:'#B24B5A',gray:'#7A82A8'};
+const RG_BC="'Barlow Condensed', sans-serif";
+const RG_INTER="Inter, sans-serif";
+const RG_BAND={background:'rgba(242,193,78,0.08)',boxShadow:'inset 0 0 0 1px rgba(242,193,78,0.22)',borderRadius:16};
+const RG_BAND_STRONG={background:'rgba(242,193,78,0.16)',boxShadow:'inset 0 0 0 1px rgba(242,193,78,0.45)',borderRadius:16};
+const RG_BAND_LOSS={background:'rgba(224,112,122,0.08)',boxShadow:'inset 0 0 0 1px rgba(224,112,122,0.22)',borderRadius:16};
+// The real NCBL logo (136px WebP), embedded so it also shows in downloaded and printed reports.
+const rg_LOGO_SRC='data:image/webp;base64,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';
 
-function RgPage({children,num,total,label,footer,noHeader}){
-  return(<div style={{width:816,height:1056,background:'var(--paper)',padding:0,display:'flex',flexDirection:'column',color:'var(--ink)',fontFamily:"'Barlow',system-ui",position:'relative',boxShadow:'0 2px 4px rgba(0,0,0,0.08),0 20px 60px -20px rgba(0,0,0,0.2)',margin:'0 auto',pageBreakAfter:'always',breakAfter:'page',overflow:'hidden',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>
-    {/* Teal header bar for non-cover pages */}
-    {!noHeader&&<div style={{width:'100%',background:'var(--teal-deep)',padding:'0 56px',height:36,display:'flex',alignItems:'center',justifyContent:'space-between',flexShrink:0,WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>
-      <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.2em',color:'rgba(255,255,255,0.75)',textTransform:'uppercase',fontWeight:500}}>NCBL &middot; Tournament Report</div>
-      <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.2em',color:'rgba(255,255,255,0.75)',textTransform:'uppercase',fontWeight:500}}>{String(num).padStart(2,'0')} / {String(total).padStart(2,'0')} &mdash; {label}</div>
-    </div>}
-    {/* Cover-page plain header row — same height/position as teal bar, no background */}
-    {noHeader&&<div style={{width:'100%',padding:'0 56px',height:36,display:'flex',alignItems:'center',justifyContent:'space-between',flexShrink:0}}>
-      <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.2em',color:'var(--ink-faint)',textTransform:'uppercase',fontWeight:500}}>NCBL &middot; Tournament Report</div>
-      <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.2em',color:'var(--ink-faint)',textTransform:'uppercase',fontWeight:500}}>{String(num).padStart(2,'0')} / {String(total).padStart(2,'0')} &mdash; {label}</div>
-    </div>}
-    <div style={{flex:1,display:'flex',flexDirection:'column',padding:'32px 56px 24px',minHeight:0,overflow:'hidden'}}>
-      {children}
-    </div>
-    <div style={{padding:'8px 56px 16px',borderTop:'1px solid var(--rule)',display:'flex',justifyContent:'space-between',fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.14em',color:'var(--ink-faint)',textTransform:'uppercase',flexShrink:0}}>
-      <div>{footer||'NorCal Beyblade League · NCBLAST'}</div><div>ncblast.pages.dev</div>
-    </div>
-  </div>);
+// ── Text pieces ─────────────────────────────────────────────────────────────
+function RgLbl({size=11,ls=2,color=RG_C.muted,style,children}){
+  return <div style={{fontFamily:RG_BC,fontWeight:700,fontSize:size,lineHeight:1.1,letterSpacing:ls,color,whiteSpace:'nowrap',textTransform:'uppercase',...style}}>{children}</div>;
 }
-function RgAvatar({name,size=100}){
-  const initials=(name||'').split(/\s+/).filter(Boolean).slice(0,2).map(w=>w[0]).join('').toUpperCase()||'?';
-  return(<div style={{width:size,height:size,borderRadius:size,background:'conic-gradient(from 140deg,var(--teal-deep),var(--teal),var(--teal-deep))',border:'3px solid var(--paper)',boxShadow:'0 0 0 3px var(--accent),0 12px 32px -8px rgba(0,0,0,0.3)',display:'flex',alignItems:'center',justifyContent:'center',flexShrink:0}}>
-    <span style={{fontFamily:"'Space Grotesk',system-ui",fontWeight:800,fontSize:size*0.38,color:'white',letterSpacing:'-0.02em'}}>{initials}</span>
-  </div>);
+function RgBig({size=44,color=RG_C.text,style,children}){
+  return <div style={{fontFamily:RG_BC,fontWeight:800,fontSize:size,lineHeight:0.9,letterSpacing:-0.5,color,whiteSpace:'nowrap',textTransform:'uppercase',...style}}>{children}</div>;
+}
+function RgBody({size=13,color=RG_C.muted,style,children}){
+  return <div style={{fontFamily:RG_INTER,fontWeight:500,fontSize:size,lineHeight:1.45,color,...style}}>{children}</div>;
+}
+function RgAt({left=48,top,width=720,style,children}){
+  return <div style={{position:'absolute',left,top,width,...style}}>{children}</div>;
 }
 
-// §01 COVER
-function RgCoverPage({data,accent,logoSrc,total}){
-  const{player,event,summary,matchResultStrip,highlight}=data;
-  const swiss = matchResultStrip ? matchResultStrip.swiss : [];
-  const topCut = matchResultStrip ? matchResultStrip.topCut : [];
-  const swissRounds = matchResultStrip ? matchResultStrip.swissRounds : 5;
+// ── Number formatting ───────────────────────────────────────────────────────
+// Positive: white with "+". Negative: rose with a real minus "−". Zero: "0.00".
+const rg_isNum=v=>typeof v==='number'&&isFinite(v);
+function rg_signed(v,dec=2){
+  if(!rg_isNum(v)) return '—';
+  const r=Number(v.toFixed(dec));
+  if(r===0) return (0).toFixed(dec);
+  return (r>0?'+':'−')+Math.abs(r).toFixed(dec);
+}
+const rg_signColor=(v,dec=2)=>rg_isNum(v)&&Number(v.toFixed(dec))<0?RG_C.rose:RG_C.text;
+const rg_pctTxt=(v,dec=1)=>rg_isNum(v)?v.toFixed(dec)+'%':'—';
+const rg_rec=(w,l)=>(w||0)+'–'+(l||0);
+const rg_up=s=>String(s==null?'':s).toUpperCase();
+const rg_pad2=n=>String(n).padStart(2,'0');
+function rg_rgba(hex,a){const h=hex.replace('#','');return 'rgba('+parseInt(h.slice(0,2),16)+','+parseInt(h.slice(2,4),16)+','+parseInt(h.slice(4,6),16)+','+a+')';}
+function rg_shortDate(s){
+  const d=new Date(s);
+  if(!s||isNaN(d.getTime())) return rg_up(s||'');
+  return ['JAN','FEB','MAR','APR','MAY','JUN','JUL','AUG','SEP','OCT','NOV','DEC'][d.getMonth()]+' '+d.getDate()+', '+d.getFullYear();
+}
+const rg_bladeShort=name=>String(name||'').split(/\s+\d+-\d+/)[0].trim()||String(name||'');
+const rg_firstWord=name=>String(name||'').trim().split(/\s+/)[0]||'';
 
-  function MatchPill({m}){
-    if(m.bye) return <div style={{padding:'5px 10px',borderRadius:5,background:'rgba(255,255,255,.22)',color:'rgba(255,255,255,.92)',fontFamily:"'IBM Plex Mono',monospace",fontSize:11,fontWeight:700,letterSpacing:'0.04em',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>BYE</div>;
-    return <div style={{padding:'5px 10px',borderRadius:5,background:m.result==='win'?accent:'#c23a2a',color:m.result==='win'?'#0e1512':'white',fontFamily:"'IBM Plex Mono',monospace",fontSize:11,fontWeight:700,letterSpacing:'0.04em',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>{m.w}-{m.l}</div>;
+// Shrinks a big headline so it fits a width (measured with the real font when it is loaded).
+let rg_measureCtx=null;
+function rg_textWidth(text,font,px){
+  try{
+    if(!rg_measureCtx) rg_measureCtx=document.createElement('canvas').getContext('2d');
+    rg_measureCtx.font=font;
+    return rg_measureCtx.measureText(text).width;
+  }catch(e){return String(text).length*0.5*px;}
+}
+function rg_fitSize(text,maxSize,minSize,maxWidth){
+  const w=rg_textWidth(text,'800 '+maxSize+'px "Barlow Condensed"',maxSize);
+  return w>maxWidth?Math.max(minSize,Math.floor(maxSize*maxWidth/w)):maxSize;
+}
+// Largest label size (from the list) at which an uppercase label fits one line; null when none does.
+function rg_fitLabel(text,sizes,ls,maxWidth){
+  const t=String(text||'').toUpperCase();
+  for(const s of sizes){ if(rg_textWidth(t,'700 '+s+'px "Barlow Condensed"',s)+ls*t.length<=maxWidth) return s; }
+  return null;
+}
+
+// ── Finish types: fixed names and colors on every page ─────────────────────
+const RG_FINISH_KINDS=[
+  {re:/own/i,     name:'OWN FINISH',   short:'OWN',    color:RG_C.own,    opp:false},
+  {re:/ler|launch/i,name:'LAUNCH ERROR',short:'LER',   color:RG_C.gray,   opp:false},
+  {re:/xtreme/i,  name:'XTREME',       short:'XTREME', color:RG_C.gold,   opp:true},
+  {re:/burst/i,   name:'BURST',        short:'BURST',  color:RG_C.bronze, opp:true},
+  {re:/over/i,    name:'OVER',         short:'OVER',   color:RG_C.silver, opp:true},
+  {re:/spin/i,    name:'SPIN',         short:'SPIN',   color:RG_C.blue,   opp:true},
+];
+function rg_finishKind(type){
+  for(const k of RG_FINISH_KINDS) if(k.re.test(type||'')) return k;
+  return {name:'OTHER',short:'OTHER',color:RG_C.gray,opp:true};
+}
+// Groups finish rows ({type,count,pts}) by kind; points = count × value. Sorted by points.
+function rg_finishRows(list){
+  const m={};
+  (list||[]).forEach(f=>{
+    const k=rg_finishKind(f.type);const c=f.count||0;if(!c) return;
+    if(!m[k.name]) m[k.name]={...k,count:0,points:0,values:[]};
+    m[k.name].count+=c;m[k.name].points+=c*(f.pts||0);
+    if(m[k.name].values.indexOf(f.pts)<0) m[k.name].values.push(f.pts);
+  });
+  return Object.values(m).sort((a,b)=>b.points-a.points||b.count-a.count);
+}
+
+// ── Blade pictures (same part library and default pictures as the Podium tab) ──
+// Loaded as data URLs so they also show in downloaded and printed reports.
+const RG_IMG={}; // combo name -> data URL, or null when there is no picture
+let rg_partsIndexP=null;
+function rg_normPart(s){return String(s||'').toLowerCase().replace(/\s+/g,'');}
+function rg_loadPartsIndex(){
+  if(rg_partsIndexP) return rg_partsIndexP;
+  rg_partsIndexP=(async()=>{
+    const idx={parts:{},defaults:{}};
+    try{const r=await fetch('parts/manifest.json',{cache:'no-cache'});if(r.ok) idx.parts=(await r.json()).parts||{};}catch(e){}
+    try{const r=await fetch('parts/defaults.json',{cache:'no-cache'});if(r.ok) idx.defaults=(await r.json()).parts||{};}catch(e){}
+    return idx;
+  })();
+  return rg_partsIndexP;
+}
+// The blade is the longest run of leading words that names a part ("Shark Scale 9-60 Narrow" -> Shark Scale).
+function rg_bladeFile(combo,idx){
+  const words=String(combo||'').trim().split(/\s+/);
+  for(let k=Math.min(4,words.length);k>=1;k--){
+    const key=rg_normPart(words.slice(0,k).join(' '));
+    const e=idx.parts[key];
+    if(!e) continue;
+    const d=idx.defaults[key];
+    const file=(d&&typeof d.key==='string'&&d.key.indexOf('site:')===0)?d.key.slice(5):e.main;
+    return file?'parts/'+file:null;
   }
-
-  return(<RgPage num={1} total={total||rg_TOTAL_PAGES} label="Cover" noHeader={true}>
-    <div style={{position:'absolute',top:0,left:0,right:0,height:8,background:'repeating-linear-gradient(115deg,var(--teal-deep) 0 16px,var(--teal) 16px 34px,var(--accent) 34px 42px,var(--teal) 42px 58px)',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact',zIndex:2}}/>
-    <div style={{display:'flex',alignItems:'center',gap:16,marginTop:0,marginBottom:20}}>
-      <img src={logoSrc} alt="NCBL" style={{width:52,height:52,objectFit:'contain'}}/>
-      <div>
-        <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:22,fontWeight:800,letterSpacing:'-0.02em',lineHeight:1,color:'var(--teal-deep)'}}>NCBLAST</div>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.22em',color:'var(--ink-dim)',marginTop:3}}>NORCAL BEYBLADE LEAGUE</div>
-      </div>
-    </div>
-    <div style={{background:'var(--teal-deep)',borderRadius:8,padding:'22px 26px 20px',position:'relative',overflow:'hidden',border:'3px solid var(--ink)',boxShadow:'6px 6px 0 var(--ink)',color:'var(--paper)',marginBottom:16,WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>
-      <svg style={{position:'absolute',right:-80,top:-40,opacity:0.35,pointerEvents:'none'}} width={300} height={300} viewBox="0 0 300 300">{[...Array(12)].map((_,i)=><circle key={i} cx={150} cy={150} r={18+i*11} fill="none" stroke="var(--teal)" strokeWidth={1.2}/>)}</svg>
-      <div style={{display:'flex',alignItems:'center',gap:20,position:'relative',zIndex:1,marginBottom:14}}>
-        <RgAvatar name={player.name} size={100}/>
-        <div style={{flex:1,minWidth:0}}>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5,letterSpacing:'0.22em',color:accent,fontWeight:700}}>PLAYER</div>
-          <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:54,fontWeight:800,lineHeight:0.9,letterSpacing:'-0.035em',marginTop:8,color:'var(--paper)'}}>{player.name}</div>
-        </div>
-      </div>
-      {/* Match result strip: Swiss row + optional Top Cut row */}
-      {(swiss.length>0||topCut.length>0) && (
-        <div style={{position:'relative',zIndex:1,marginBottom:14}}>
-          {swiss.length>0 && (
-            <div style={{display:'flex',alignItems:'center',gap:6,marginBottom:topCut.length>0?6:0}}>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8,letterSpacing:'0.14em',color:'rgba(255,255,255,.5)',width:46,flexShrink:0}}>SWISS</div>
-              <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
-                {swiss.map((m,i)=><MatchPill key={i} m={m}/>)}
-              </div>
-            </div>
-          )}
-          {topCut.length>0 && (
-            <div style={{display:'flex',alignItems:'center',gap:6}}>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8,letterSpacing:'0.14em',color:accent,width:46,flexShrink:0}}>CUT</div>
-              <div style={{display:'flex',gap:5,flexWrap:'wrap'}}>
-                {topCut.map((m,i)=><MatchPill key={i} m={m}/>)}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',position:'relative',zIndex:1,borderTop:'1px solid rgba(255,255,255,.2)',paddingTop:14}}>
-        {[{label:'RECORD',val:summary.swissRecord.wins+'\u2013'+summary.swissRecord.losses,sub:summary.totalSets+' sets',color:'var(--paper)'},{label:'PLACEMENT',val:summary.placement,sub:'FINAL',color:accent},{label:'PPB',val:(summary.overallPPB>=0?'+':'')+summary.overallPPB.toFixed(2),sub:summary.totalBattles+' battles',color:'var(--paper)'},{label:'WIN%',val:summary.overallWinPct.toFixed(1)+'%',sub:summary.totalBattles+' battles',color:'var(--paper)'}].map((s,i,arr)=>(
-          <div key={i} style={{padding:'0 '+(i===0?'16px':'10px')+' 0 '+(i===arr.length-1?'16px':'10px'),borderRight:i<arr.length-1?'1px solid rgba(255,255,255,.18)':'none'}}>
-            <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.2em',color:'rgba(255,255,255,.7)',fontWeight:600}}>{s.label}</div>
-            <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:36,fontWeight:800,lineHeight:1,letterSpacing:'-0.03em',marginTop:6,color:s.color,fontVariantNumeric:'tabular-nums'}}>{s.val}</div>
-            <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.1em',color:'rgba(255,255,255,.6)',marginTop:4}}>{s.sub}</div>
-          </div>
-        ))}
-      </div>
-    </div>
-    <div style={{display:'grid',gridTemplateColumns:'2fr 1fr 1fr',gap:16,padding:'14px 0',borderBottom:'1px solid var(--rule)',marginBottom:16}}>
-      <div><RgSL style={{color:'#14241f'}}>Event</RgSL><div style={{fontSize:15,fontWeight:700,marginTop:3,fontFamily:"'Space Grotesk',system-ui",color:'#14241f'}}>{event.name}</div><div style={{fontSize:11,color:'#14241f',marginTop:1}}>{event.location}</div></div>
-      <div><RgSL style={{color:'#14241f'}}>Date</RgSL><div style={{fontSize:13,fontWeight:500,marginTop:3,fontFamily:"'Space Grotesk',system-ui",color:'#14241f'}}>{event.date}</div></div>
-      <div><RgSL style={{color:'#14241f'}}>Format</RgSL><div style={{fontSize:12,fontWeight:500,marginTop:3,fontFamily:"'Space Grotesk',system-ui",color:'#14241f'}}>{event.format}</div></div>
-    </div>
-    <div style={{marginTop:'auto'}}>
-      <div style={{padding:'12px 16px',background:'var(--accent)',color:'var(--ink)',borderRadius:6,border:'2px solid var(--ink)',boxShadow:'3px 3px 0 var(--ink)'}}>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.22em',color:'var(--teal-deep)',fontWeight:700}}>&#9733; {highlight.label}</div>
-        <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:18,fontWeight:800,marginTop:3,letterSpacing:'-0.015em',color:'var(--ink)'}}>{highlight.value}</div>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:10,color:'rgba(0,0,0,.65)',marginTop:2,letterSpacing:'0.04em'}}>{highlight.sub}</div>
-      </div>
-    </div>
-  </RgPage>);
+  return null;
 }
-
-// §02 OVERVIEW
-function RgOverviewPage({data,accent,total}){
-  const{summary,allComboDeck,finishes,sides}=data;
-  const sideB=sides&&sides.find(s=>s.side==='B');
-  const sideX=sides&&sides.find(s=>s.side==='X');
-  const totalSets=summary.setRecord.wins+summary.setRecord.losses;
-  const setWinPct=totalSets>0?rg_round1(summary.setRecord.wins/totalSets*100):0;
-  const isAllowed=f=>f.negative===true||((f.label||'').trim().length===2&&(f.label||'').trim()[0].toUpperCase()==='O');
-  const scored=finishes.filter(f=>!isAllowed(f));
-  const allowed=finishes.filter(f=>isAllowed(f));
-  // SVG pie chart helper — pure SVG, no external libs needed
-  function PieChart({rows,size=90}){
-    const total=rows.reduce((s,f)=>s+f.count*f.pts,0);
-    if(total===0||rows.length===0) return <div style={{width:size,height:size,borderRadius:'50%',background:'var(--rule-soft)',display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'IBM Plex Mono',monospace",fontSize:8,color:'var(--ink-faint)'}}>N/A</div>;
-    // Palette: teal family for scored, danger family for allowed; cycle through shades
-    const palette=['#0f6b67','#2ea89d','#a8d9d2','#f6d335','#6b7d78','#c27a2a'];
-    let angle=-Math.PI/2;
-    const cx=size/2,cy=size/2,r=size/2-2;
-    const slices=rows.map((f,i)=>{
-      const frac=(f.count*f.pts)/total;
-      const sweep=frac*2*Math.PI;
-      const x1=cx+r*Math.cos(angle),y1=cy+r*Math.sin(angle);
-      angle+=sweep;
-      const x2=cx+r*Math.cos(angle),y2=cy+r*Math.sin(angle);
-      const large=sweep>Math.PI?1:0;
-      return{path:`M${cx},${cy} L${x1},${y1} A${r},${r} 0 ${large},1 ${x2},${y2} Z`,color:palette[i%palette.length],label:f.type,pct:(frac*100).toFixed(0)};
-    });
-    return(<svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      {slices.map((s,i)=><path key={i} d={s.path} fill={s.color} stroke="var(--paper)" strokeWidth={1.5}/>)}
-      <circle cx={cx} cy={cy} r={r*0.38} fill="var(--paper)"/>
-    </svg>);
-  }
-
-  function FT({rows,title,sub,tone}){
-    const ac=tone==='danger'?'var(--danger)':'var(--teal-deep)';
-    const gTotal=rows.reduce((s,f)=>s+f.count*f.pts,0);
-    const palette=['#0f6b67','#2ea89d','#a8d9d2','#f6d335','#6b7d78','#c27a2a'];
-    return(<div>
-      <div style={{display:'flex',alignItems:'baseline',gap:10,marginBottom:6,paddingBottom:6,borderBottom:'1px solid var(--rule-soft)'}}>
-        <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:12,fontWeight:700,color:'#14241f'}}>{title}</div>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.16em',color:ac,fontWeight:700}}>{sub}</div>
-        <div style={{marginLeft:'auto',fontFamily:"'IBM Plex Mono',monospace",fontSize:9,color:'#14241f'}}>{rows.reduce((s,r)=>s+r.count,0)} finishes</div>
-      </div>
-      <div style={{display:'flex',alignItems:'center',gap:14,marginBottom:8}}>
-        <PieChart rows={rows} size={84}/>
-        <div style={{flex:1,display:'flex',flexDirection:'column',gap:3}}>
-          {rows.map((f,i)=>{
-            const t=f.count*f.pts;const pct=gTotal>0?(t/gTotal*100).toFixed(0):'0';
-            return(<div key={i} style={{display:'flex',alignItems:'center',gap:5}}>
-              <div style={{width:7,height:7,borderRadius:2,background:palette[i%palette.length],flexShrink:0}}/>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{f.type}</div>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,fontWeight:600,color:'#14241f',minWidth:28,textAlign:'right'}}>{pct}%</div>
-            </div>);
-          })}
-          {rows.length===0&&<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f'}}>None recorded</div>}
-        </div>
-      </div>
-      <table style={{width:'100%',borderCollapse:'collapse',fontSize:10.5}}>
-        <thead><tr style={{borderBottom:'1px solid var(--rule)'}}><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Type</th><th style={{...rg_thS(44),color:'#14241f'}}>Count</th><th style={{...rg_thS(34),color:'#14241f'}}>Pts ea</th><th style={{...rg_thS(54),color:'#14241f'}}>Total</th><th style={{...rg_thS(50),color:'#14241f'}}>% pts</th></tr></thead>
-        <tbody>
-          {rows.length===0&&<tr><td colSpan={5} style={{...rg_tdS,textAlign:'center',color:'#14241f',padding:'12px 6px',fontSize:10}}>None recorded</td></tr>}
-          {rows.map((f,i)=>{const t=f.count*f.pts;const pct=gTotal>0?(t/gTotal*100).toFixed(1):'0.0';return(<tr key={i} style={{borderBottom:'1px solid var(--rule-soft)'}}><td style={{...rg_tdS,color:'#14241f',textAlign:'left',padding:'5px 6px',fontWeight:500}}>{f.type}</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px'}}>{f.count}</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px'}}>{f.pts}</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px',fontWeight:600}}>{t}</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px'}}>{pct}%</td></tr>);})}
-          {rows.length>0&&<tr style={{borderTop:'1px solid var(--ink)'}}><td style={{...rg_tdS,color:'#14241f',textAlign:'left',padding:'5px 6px',fontWeight:700}}>TOTAL</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px',fontWeight:700}}>{rows.reduce((s,r)=>s+r.count,0)}</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px'}}>—</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px',fontWeight:700}}>{gTotal}</td><td style={{...rg_tdS,color:'#14241f',padding:'5px 6px',fontWeight:700}}>100%</td></tr>}
-        </tbody>
-      </table>
-    </div>);
-  }
-  return(<RgPage num={2} total={total||rg_TOTAL_PAGES} label="Overview">
-    <RgST num="02" title="Overview" sub="Event totals"/>
-    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr 1fr',gap:18,marginBottom:20}}>
-      {[{label:'Overall Win%',val:summary.overallWinPct.toFixed(1)+'%',sub:Math.round(summary.overallWinPct*summary.totalBattles/100)+'W · '+(summary.totalBattles-Math.round(summary.overallWinPct*summary.totalBattles/100))+'L'},{label:'Overall PPB',val:(summary.overallPPB>=0?'+':'')+summary.overallPPB.toFixed(2),sub:'net pts \u00f7 battles',color:'var(--teal-deep)'},{label:'Points Per Win',val:summary.ppw.toFixed(2),sub:'field avg '+summary.fieldPPW.toFixed(2),color:summary.ppw>=summary.fieldPPW?'var(--teal-deep)':'var(--danger)'},{label:'Total Battles',val:summary.totalBattles,sub:summary.totalSets+' sets'}].map((s,i)=>(
-        <div key={i}><RgSL style={{color:'#14241f'}}>{s.label}</RgSL><RgSV size="lg" style={{marginTop:6,color:s.color||'#14241f'}}>{s.val}</RgSV><div style={{fontSize:9.5,color:'#14241f',marginTop:4,fontFamily:"'IBM Plex Mono',monospace",letterSpacing:'0.06em'}}>{s.sub}</div></div>
-      ))}
-    </div>
-    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:18,marginBottom:20,paddingTop:14,borderTop:'1px solid var(--rule-soft)'}}>
-      {[
-        {label:'Set Win%',val:setWinPct.toFixed(1)+'%',sub:summary.setRecord.wins+'W \u00b7 '+summary.setRecord.losses+'L \u00b7 '+totalSets+' sets',color:setWinPct>=50?'var(--teal-deep)':'var(--danger)'},
-        {label:'B-Side Set Win%',val:sideB&&sideB.setsPlayed>0?sideB.setWinPct.toFixed(1)+'%':'—',sub:sideB&&sideB.setsPlayed>0?sideB.setsWon+'W \u00b7 '+(sideB.setsPlayed-sideB.setsWon)+'L \u00b7 '+sideB.setsPlayed+' sets':'No B-side sets',color:sideB&&sideB.setsPlayed>0?(sideB.setWinPct>=50?'var(--teal-deep)':'var(--danger)'):'#14241f'},
-        {label:'X-Side Set Win%',val:sideX&&sideX.setsPlayed>0?sideX.setWinPct.toFixed(1)+'%':'—',sub:sideX&&sideX.setsPlayed>0?sideX.setsWon+'W \u00b7 '+(sideX.setsPlayed-sideX.setsWon)+'L \u00b7 '+sideX.setsPlayed+' sets':'No X-side sets',color:sideX&&sideX.setsPlayed>0?(sideX.setWinPct>=50?'var(--teal-deep)':'var(--danger)'):'#14241f'},
-      ].map((s,i)=>(
-        <div key={i}><RgSL style={{color:'#14241f'}}>{s.label}</RgSL><RgSV size="lg" style={{marginTop:6,color:s.color||'#14241f'}}>{s.val}</RgSV><div style={{fontSize:9.5,color:'#14241f',marginTop:4,fontFamily:"'IBM Plex Mono',monospace",letterSpacing:'0.06em'}}>{s.sub}</div></div>
-      ))}
-    </div>
-    <div style={{marginBottom:18}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:8}}>
-        <h3 style={{margin:0,fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:600,color:'#14241f'}}>Combos Used This Event</h3>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.1em',color:'#14241f'}}>PPB = NET PTS &divide; BATTLES</div>
-      </div>
-      <table style={{width:'100%',borderCollapse:'collapse',fontSize:11.5}}>
-        <thead><tr style={{borderBottom:'1px solid var(--rule)'}}><th style={{...rg_thS(18),color:'#14241f'}}>#</th><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Blade &middot; Ratchet &middot; Bit</th><th style={{...rg_thS(58),color:'#14241f'}}>Battles</th><th style={{...rg_thS(58),color:'#14241f'}}>Win%</th><th style={{...rg_thS(54),color:'#14241f'}}>PPB</th></tr></thead>
-        <tbody>{allComboDeck.map((c,i)=><tr key={i} style={{borderBottom:'1px solid var(--rule-soft)'}}><td style={{...rg_tdS,color:'var(--teal-deep)',fontWeight:700,fontSize:10}}>0{c.slot}</td><td style={{...rg_tdS,fontWeight:600,textAlign:'left',fontFamily:"'Space Grotesk',system-ui",color:'#14241f',fontSize:11.5}}>{c.name}</td><td style={{...rg_tdS,color:'#14241f'}}>{c.battles}</td><td style={{...rg_tdS,color:'#14241f'}}>{c.winPct.toFixed(1)}%</td><td style={{...rg_tdS,fontWeight:700,color:c.ppb>=1?'var(--teal-deep)':c.ppb<0?'var(--danger)':'#14241f'}}>{c.ppb>0?'+':''}{c.ppb.toFixed(2)}</td></tr>)}</tbody>
-      </table>
-    </div>
-    <div style={{marginTop:'auto'}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:10}}>
-        <h3 style={{margin:0,fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:600,color:'#14241f'}}>Finish Type Breakdown</h3>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.1em',color:'#14241f'}}>POINTS = COUNT &times; FINISH VALUE</div>
-      </div>
-      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:20}}>
-        <FT rows={scored} title="Scored by Player" sub="WINNING FINISHES"/>
-        <FT rows={allowed} title="Scored on Player" sub="LOSING FINISHES" tone="danger"/>
-      </div>
-    </div>
-  </RgPage>);
+async function rg_fetchDataURL(url){
+  const r=await fetch(url);if(!r.ok) throw new Error('HTTP '+r.status);
+  const b=await r.blob();
+  return await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(b);});
 }
-
-// §03 COMBO PERFORMANCE
-function RgComboPage({data,accent,total}){
-  const{deck,recurringMatchups,peerComparison}=data;
-  const tColors={S:'#0f6b67',A:'#2ea89d',B:'#6b7d78',C:'#c27a2a',D:'#c23a2a'};
-  return(<RgPage num={3} total={total||rg_TOTAL_PAGES} label="Combos">
-    <RgST num="03" title="Combo Performance" sub="Per-combo · Field tier · Matchups"/>
-    <div style={{marginBottom:20}}>
-      <h3 style={{margin:'0 0 10px',fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:600,color:'#14241f'}}>Per-Combo Stats</h3>
-      <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:12}}>
-        {deck.map((c,i)=>{
-          const peer=peerComparison.find(g=>g.combo===c.slot);
-          const tier=peer?peer.myTier:null;const gap=peer?peer.myGap:null;const fa=peer?peer.fieldAvgWinPct:null;const ro=peer?peer.rankOf:null;
-          // Side Strength — favor delta: stronger − weaker, labeled with preferred side
-          const sideEntry=(data.comboSidePPB||[]).find(s=>s.slot===c.slot);
-          let sideStrengthLabel=null;let sideStrengthSub=null;
-          if(sideEntry){
-            const bPPB=sideEntry.B.ppb;const xPPB=sideEntry.X.ppb;
-            const bBtl=sideEntry.B.battles;const xBtl=sideEntry.X.battles;
-            if(bPPB!==null&&xPPB!==null&&bBtl>0&&xBtl>0){
-              const stronger=bPPB>=xPPB?'B':'X';
-              const sVal=stronger==='B'?bPPB:xPPB;
-              const wVal=stronger==='B'?xPPB:bPPB;
-              const delta=rg_round2(sVal-wVal);
-              sideStrengthLabel=(delta>0?'+':'')+delta.toFixed(2)+' favor '+stronger;
-              sideStrengthSub='B '+(bPPB>=0?'+':'')+bPPB.toFixed(2)+' · X '+(xPPB>=0?'+':'')+xPPB.toFixed(2);
-            } else if(bPPB!==null&&bBtl>0&&(xPPB===null||xBtl===0)){
-              sideStrengthLabel='B side only';
-              sideStrengthSub='No X-side data';
-            } else if(xPPB!==null&&xBtl>0&&(bPPB===null||bBtl===0)){
-              sideStrengthLabel='X side only';
-              sideStrengthSub='No B-side data';
-            }
-          }
-          return(<div key={i} style={{border:'2px solid var(--ink)',borderRadius:6,padding:14,background:'var(--paper-soft)',position:'relative',overflow:'hidden',boxShadow:'3px 3px 0 var(--teal-deep)'}}>
-            <div style={{position:'absolute',left:0,top:0,right:0,height:4,background:i===0?accent:'var(--teal-deep)'}}/>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:8,marginTop:4}}>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5,letterSpacing:'0.18em',color:'var(--teal-deep)',fontWeight:700}}>COMBO 0{c.slot}</div>
-              <div style={{display:'flex',alignItems:'center',gap:6}}>
-                {tier&&<span style={{display:'inline-flex',alignItems:'center',justifyContent:'center',width:18,height:18,borderRadius:3,background:tColors[tier]||'#6b7d78',color:'white',fontFamily:"'IBM Plex Mono',monospace",fontSize:10,fontWeight:700}}>{tier}</span>}
-                <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,color:'#14241f'}}>{c.battles} btl</div>
-              </div>
-            </div>
-            <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:12,fontWeight:700,letterSpacing:'-0.005em',lineHeight:1.3,marginBottom:12,minHeight:30,color:'#14241f'}}>{c.name}</div>
-            <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:10,marginBottom:8}}>
-              <div><RgSL style={{fontSize:8.5,color:'#14241f'}}>Win%</RgSL><RgSV size="md" style={{marginTop:3,color:'#14241f'}}>{c.winPct.toFixed(1)}<span style={{fontSize:14,color:'#14241f'}}>%</span></RgSV></div>
-              <div><RgSL style={{fontSize:8.5,color:'#14241f'}}>PPB</RgSL><RgSV size="md" style={{marginTop:3,color:c.ppb>=1?'var(--teal-deep)':c.ppb<0?'var(--danger)':'#14241f'}}>{c.ppb>0?'+':''}{c.ppb.toFixed(2)}</RgSV></div>
-              {sideStrengthLabel&&<div style={{gridColumn:'1 / -1'}}><RgSL style={{fontSize:8.5,color:'#14241f'}}>Side Strength</RgSL><RgSV size="sm" style={{marginTop:3,color:'#14241f',fontFamily:"'IBM Plex Mono',monospace",fontSize:13,fontWeight:700}}>{sideStrengthLabel}</RgSV>{sideStrengthSub&&<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',letterSpacing:'0.04em',marginTop:2}}>{sideStrengthSub}</div>}</div>}
-            </div>
-            <div style={{height:5,background:'var(--rule-soft)',borderRadius:2,overflow:'hidden',marginBottom:6}}><div style={{height:'100%',width:Math.min(100,c.winPct)+'%',background:'var(--teal-deep)'}}/></div>
-            {peer&&<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',letterSpacing:'0.06em'}}>{fa!==null&&gap!==null?('Field '+fa.toFixed(1)+'% · Gap '+(gap>=0?'+':'')+gap.toFixed(1)+'% · vs '+ro+(ro===1?' peer':' peers')):'No peers on this combo'}</div>}
-          </div>);
-        })}
-      </div>
-      <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',letterSpacing:'0.08em',marginTop:8,textTransform:'uppercase'}}>Tier vs field avg on same combo: S +10%+ &middot; A +3&ndash;10% &middot; B &plusmn;3% &middot; C -3&ndash;10% &middot; D -10%+</div>
-    </div>
-    <div style={{flex:1,display:'flex',flexDirection:'column',minHeight:0}}>
-      <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:8}}>
-        <h3 style={{margin:0,fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:600,color:'#14241f'}}>Recurring Combo Matchups</h3>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.1em',color:'#14241f'}}>&ge; 2 ENCOUNTERS</div>
-      </div>
-      {recurringMatchups.length===0?<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:10,color:'#14241f',letterSpacing:'0.08em',padding:'12px 0'}}>No matchups with 2+ encounters recorded.</div>
-      :<table style={{width:'100%',borderCollapse:'collapse',fontSize:11}}>
-        <thead><tr style={{borderBottom:'1px solid var(--rule)'}}><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Your Combo</th><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Opponent Combo</th><th style={{...rg_thS(44),color:'#14241f'}}>Faced</th><th style={{...rg_thS(50),color:'#14241f'}}>W&ndash;L</th><th style={{...rg_thS(54),color:'#14241f'}}>Win%</th><th style={{...rg_thS(50),color:'#14241f'}}>PPB</th><th style={{...rg_thS(44),color:'#14241f'}}>Net</th></tr></thead>
-        <tbody>{recurringMatchups.map((m,i)=><tr key={i} style={{borderBottom:'1px solid var(--rule-soft)'}}><td style={{...rg_tdS,textAlign:'left',fontWeight:700,color:'var(--teal-deep)',fontFamily:"'Space Grotesk',system-ui",fontSize:10.5}}>{m.yourComboName.split('\u00b7')[0].trim()}</td><td style={{...rg_tdS,textAlign:'left',fontWeight:500,fontFamily:"'Space Grotesk',system-ui",fontSize:10.5,color:'#14241f'}}>{m.oppCombo}</td><td style={{...rg_tdS,color:'#14241f',fontSize:10}}>{m.times}</td><td style={{...rg_tdS,color:'#14241f',fontSize:10}}>{m.w}&ndash;{m.l}</td><td style={{...rg_tdS,fontWeight:600,color:m.winPct>=50?'var(--ink)':'var(--danger)',fontSize:10}}>{m.winPct.toFixed(1)}%</td><td style={{...rg_tdS,fontWeight:700,color:m.ppb>=0?'var(--teal-deep)':'var(--danger)',fontSize:10}}>{m.ppb>0?'+':''}{m.ppb.toFixed(2)}</td><td style={{...rg_tdS,fontWeight:700,color:m.net>=0?'var(--teal-deep)':'var(--danger)',fontSize:10}}>{m.net>0?'+':''}{m.net}</td></tr>)}</tbody>
-      </table>}
-    </div>
-  </RgPage>);
+function rg_reportCombos(d){
+  const s=new Set();
+  (d&&d.deck||[]).slice(0,3).forEach(c=>{if(c&&c.name) s.add(c.name);});
+  if(d&&d.highlight&&d.highlight.value) s.add(d.highlight.value);
+  return Array.from(s);
 }
-
-// §03a COMBO FINISH BREAKDOWN — one donut+table pair per top-3 deck combo
-function RgComboFinishPage({data,accent,pageNum,total}){
-  const{comboFinishes}=data;
-  if(!comboFinishes||comboFinishes.length===0) return null;
-  const palette=['#0f6b67','#2ea89d','#a8d9d2','#f6d335','#6b7d78','#c27a2a'];
-
-  function MiniPie({rows,size=64}){
-    const total=rows.reduce((s,f)=>s+f.count*f.pts,0);
-    if(total===0||rows.length===0) return <div style={{width:size,height:size,borderRadius:'50%',background:'var(--rule-soft)',display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'IBM Plex Mono',monospace",fontSize:7,color:'var(--ink-faint)',flexShrink:0}}>N/A</div>;
-    let angle=-Math.PI/2;
-    const cx=size/2,cy=size/2,r=size/2-1.5;
-    const slices=rows.map((f,i)=>{
-      const frac=(f.count*f.pts)/total;
-      const sweep=frac*2*Math.PI;
-      const x1=cx+r*Math.cos(angle),y1=cy+r*Math.sin(angle);
-      angle+=sweep;
-      const x2=cx+r*Math.cos(angle),y2=cy+r*Math.sin(angle);
-      const large=sweep>Math.PI?1:0;
-      return{path:`M${cx},${cy} L${x1},${y1} A${r},${r} 0 ${large},1 ${x2},${y2} Z`,color:palette[i%palette.length]};
-    });
-    return(<svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} style={{flexShrink:0}}>
-      {slices.map((s,i)=><path key={i} d={s.path} fill={s.color} stroke="var(--paper)" strokeWidth={1}/>)}
-      <circle cx={cx} cy={cy} r={r*0.4} fill="var(--paper)"/>
-    </svg>);
-  }
-
-  function MiniFT({rows,title,tone}){
-    const ac=tone==='danger'?'var(--danger)':'var(--teal-deep)';
-    const gTotal=rows.reduce((s,f)=>s+f.count*f.pts,0);
-    return(<div>
-      <div style={{display:'flex',alignItems:'baseline',gap:6,marginBottom:5,paddingBottom:4,borderBottom:'1px solid var(--rule-soft)'}}>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7.5,letterSpacing:'0.14em',color:ac,fontWeight:700}}>{title}</div>
-        <div style={{marginLeft:'auto',fontFamily:"'IBM Plex Mono',monospace",fontSize:8,color:'#14241f'}}>{rows.reduce((s,r)=>s+r.count,0)}</div>
-      </div>
-      <div style={{display:'flex',alignItems:'center',gap:8,marginBottom:6}}>
-        <MiniPie rows={rows}/>
-        <div style={{flex:1,display:'flex',flexDirection:'column',gap:2,minWidth:0}}>
-          {rows.length===0&&<div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7.5,color:'#14241f'}}>None</div>}
-          {rows.map((f,i)=>{
-            const t=f.count*f.pts;const pct=gTotal>0?(t/gTotal*100).toFixed(0):'0';
-            return(<div key={i} style={{display:'flex',alignItems:'center',gap:4}}>
-              <div style={{width:6,height:6,borderRadius:2,background:palette[i%palette.length],flexShrink:0}}/>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7.5,color:'#14241f',flex:1,overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}}>{f.type}</div>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7.5,fontWeight:600,color:'#14241f'}}>{f.count} &middot; {pct}% pts</div>
-            </div>);
-          })}
-        </div>
-      </div>
-    </div>);
-  }
-
-  return(<RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Combo Finishes">
-    <RgST num={rg_secNum(pageNum,"04")} title="Combo Finish Breakdown" sub="Top 3 combos · Finish types"/>
-    <p style={{margin:'0 0 16px',fontSize:10.5,color:'#14241f',fontFamily:"'Barlow',system-ui",lineHeight:1.5}}>How each of your most-played combos wins and loses battles, broken down by finish type. Percentages are each finish type&rsquo;s share of points.</p>
-    <div style={{display:'grid',gridTemplateColumns:'1fr 1fr 1fr',gap:16}}>
-      {comboFinishes.map((c,i)=>(
-        <div key={i} style={{border:'2px solid var(--ink)',borderRadius:6,padding:12,background:'var(--paper-soft)',position:'relative',overflow:'hidden',boxShadow:'3px 3px 0 var(--teal-deep)'}}>
-          <div style={{position:'absolute',left:0,top:0,right:0,height:4,background:i===0?accent:'var(--teal-deep)'}}/>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.14em',color:'var(--teal-deep)',fontWeight:700,marginTop:4,marginBottom:2}}>COMBO 0{c.slot}</div>
-          <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:10.5,fontWeight:700,lineHeight:1.3,marginBottom:10,minHeight:26,color:'#14241f'}}>{c.name}</div>
-          <MiniFT rows={c.scored} title="SCORED" />
-          <div style={{height:8}}/>
-          <MiniFT rows={c.allowed} title="ALLOWED" tone="danger"/>
-        </div>
-      ))}
-    </div>
-  </RgPage>);
-}
-
-// §03b PEER COMPARISON (separate page to prevent overflow)
-function rg_PeerComparisonPage({data,accent,pageNum,total}){
-  const{peerComparison}=data;
-  if(!peerComparison||peerComparison.length===0) return null;
-  return(<RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Peer Comparison">
-    <RgST num={rg_secNum(pageNum,"05")} title="Shared-Combo Peer Comparison" sub="Same exact combo · ≥3 battles"/>
-    <p style={{margin:'0 0 14px',fontSize:10.5,color:'#14241f',fontFamily:"'Barlow',system-ui",lineHeight:1.5}}>How you performed with each of your deck combos compared to everyone else in the tournament who played the exact same combo.</p>
-    <table style={{width:'100%',borderCollapse:'collapse',fontSize:10.5}}>
-      <thead><tr style={{borderBottom:'1px solid var(--rule)'}}><th style={{...rg_thS(100,'left'),color:'#14241f'}}>Combo</th><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Player</th><th style={{...rg_thS(60),color:'#14241f'}}>Win%</th><th style={{...rg_thS(60),color:'#14241f'}}>PPB</th><th style={{...rg_thS(60),color:'#14241f'}}>Battles</th></tr></thead>
-      <tbody>{peerComparison.flatMap((group,gi)=>group.players.map((p,pi)=>{
-        const fg=pi===0;
-        return(<tr key={gi+'-'+pi} style={{borderBottom:'1px solid var(--rule-soft)',borderTop:fg&&gi>0?'2px solid var(--rule)':undefined,background:p.highlight?'rgba(246,211,53,0.12)':undefined}}>
-          <td style={{...rg_tdS,textAlign:'left',fontWeight:700,padding:'6px 6px',color:fg?'var(--teal-deep)':'transparent',fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5}}>{fg?group.comboName.split('\u00b7')[0].trim():'\u00b7'}</td>
-          <td style={{...rg_tdS,textAlign:'left',padding:'6px 6px',fontWeight:p.highlight?800:500,color:p.highlight?'var(--teal-deep)':'#14241f',fontFamily:"'Space Grotesk',system-ui",fontSize:11}}>
-            {p.highlight&&<span style={{background:accent,color:'var(--ink)',padding:'1px 5px',borderRadius:3,marginRight:6,fontSize:8.5,letterSpacing:'0.08em',fontWeight:700,fontFamily:"'IBM Plex Mono',monospace",verticalAlign:'middle',display:'inline-block'}}>YOU</span>}
-            {p.highlight?(p.name!=='YOU'?p.name:''):p.name}
-          </td>
-          <td style={{...rg_tdS,padding:'6px 6px',fontWeight:p.highlight?700:400,color:p.highlight?'var(--teal-deep)':'#14241f'}}>{p.winPct.toFixed(1)}%</td>
-          <td style={{...rg_tdS,padding:'6px 6px',fontWeight:p.highlight?700:400,color:p.highlight?'var(--teal-deep)':'#14241f'}}>{p.ppb>0?'+':''}{p.ppb.toFixed(2)}</td>
-          <td style={{...rg_tdS,padding:'6px 6px',fontWeight:p.highlight?700:400,color:p.highlight?'var(--teal-deep)':'#14241f'}}>{p.battles}</td>
-        </tr>);
-      }))}
-      </tbody>
-    </table>
-  </RgPage>);
-}
-
-// §04 BATTLE DYNAMICS
-function RgBattleDynamicsPage({data,accent,pageNum,total}){
-  const{shuffleInitial,shufflePost,sides,pointsDetail,deck,comboSidePPB}=data;
-  const totalScored=pointsDetail.reduce((s,p)=>s+p.scored,0);
-  const totalAllowed=pointsDetail.reduce((s,p)=>s+p.allowed,0);
-  const totalNet=totalScored-totalAllowed;
-  const cColors=['var(--teal-deep)','var(--teal)',accent];
-  const bname=n=>{const e=deck&&deck.find(d=>d.slot===n);if(!e)return'C0'+n;return e.name.split('\u00b7')[0].trim().split(' ')[0];};
-  function SlotTbl({rows,slots,title,sub}){
-    return(<div style={{marginBottom:14}}>
-      <h4 style={{margin:'0 0 6px',fontFamily:"'Space Grotesk',system-ui",fontSize:12,fontWeight:600,color:'#14241f'}}>{title}</h4>
-      {sub&&<p style={{margin:'0 0 6px',fontSize:9.5,color:'#14241f',fontFamily:"'IBM Plex Mono',monospace",letterSpacing:'0.06em'}}>{sub}</p>}
-      <div style={{border:'1px solid var(--rule)',borderRadius:5,overflow:'hidden'}}>
-        <div style={{display:'grid',gridTemplateColumns:'1.4fr '+slots.map(()=>'1fr').join(' '),background:'var(--paper-soft)',borderBottom:'1px solid var(--rule)',fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.14em',color:'#14241f',fontWeight:600}}>
-          <div style={{padding:'7px 10px'}}>COMBO</div>
-          {slots.map(n=><div key={n} style={{padding:'7px 8px',textAlign:'center',borderLeft:'1px solid var(--rule)'}}>SLOT {n}</div>)}
-        </div>
-        {rows.map((c,ci)=>(
-          <div key={ci} style={{display:'grid',gridTemplateColumns:'1.4fr '+slots.map(()=>'1fr').join(' '),borderBottom:ci<rows.length-1?'1px solid var(--rule-soft)':'none',alignItems:'stretch'}}>
-            <div style={{padding:'8px 10px',background:'var(--paper-soft)',display:'flex',flexDirection:'column',justifyContent:'center'}}>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.16em',color:'var(--teal-deep)',fontWeight:700}}>C0{c.combo}</div>
-              <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:11,fontWeight:600,letterSpacing:'-0.01em',marginTop:2,lineHeight:1.2,color:'#14241f'}}>{c.shortName}</div>
-            </div>
-            {c.slots.map((s,si)=>{
-              if(s.tot===0) return <div key={si} style={{padding:'8px 8px',borderLeft:'1px solid var(--rule)',display:'flex',alignItems:'center',justifyContent:'center'}}><span style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,color:'#14241f'}}>&mdash;</span></div>;
-              const good=s.ppb!==null&&s.ppb>=1;
-              return(<div key={si} style={{padding:'8px 8px',borderLeft:'1px solid var(--rule)',display:'flex',flexDirection:'column',justifyContent:'center'}}>
-                <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:14,fontWeight:700,lineHeight:1,letterSpacing:'-0.02em',fontVariantNumeric:'tabular-nums',color:'#14241f'}}>{s.winPct!==null?s.winPct.toFixed(0):'&mdash;'}<span style={{fontSize:9,color:'#14241f',fontWeight:600}}>%</span></div>
-                <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,marginTop:2,color:good?'var(--teal-deep)':'#14241f',fontWeight:600}}>{s.ppb!==null?'PPB '+(s.ppb>0?'+':'')+s.ppb.toFixed(2):''}</div>
-                <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8,color:'#14241f',marginTop:1}}>{s.w}W&ndash;{s.l}L</div>
-              </div>);
-            })}
-          </div>
-        ))}
-      </div>
-    </div>);
-  }
-  return(<RgPage num={pageNum||4} total={total||rg_TOTAL_PAGES} label="Battle Dynamics">
-    <RgST num={rg_secNum(pageNum,"04")} title="Battle Dynamics" sub="Slot · Side · Points"/>
-    <div style={{display:'grid',gridTemplateColumns:'1.6fr 1fr',gap:20,marginBottom:16}}>
-      <div>
-        <SlotTbl rows={shuffleInitial} slots={[1,2,3]} title="Initial Shuffle" sub="Slots 1–3 · first three battles of each set."/>
-        <SlotTbl rows={shufflePost} slots={[4,5,6]} title="Post-Shuffle" sub="Slots 4–6 · battles after the first re-order."/>
-      </div>
-      <div>
-        <h3 style={{margin:'0 0 10px',fontFamily:"'Space Grotesk',system-ui",fontSize:12,fontWeight:600,color:'#14241f'}}>Stadium Side Split</h3>
-        <div style={{display:'grid',gridTemplateColumns:'1fr 1fr',gap:8,marginBottom:18}}>
-          {sides.map((s,i)=>{const isB=s.side==='B';return(<div key={i} style={{padding:'10px 12px',background:isB?'var(--paper-soft)':'var(--teal-deep)',color:isB?'#14241f':'#fffdf7',borderRadius:5,border:'1px solid '+(isB?'var(--rule)':'var(--teal-deep)'),position:'relative',overflow:'hidden',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>
-            <div style={{position:'absolute',right:-6,top:-14,fontFamily:"'Space Grotesk',system-ui",fontSize:60,fontWeight:800,color:isB?'var(--rule)':'rgba(255,255,255,.12)',lineHeight:1,letterSpacing:'-0.06em',pointerEvents:'none'}}>{s.side}</div>
-            <div style={{position:'relative'}}>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.14em',color:isB?'#14241f':accent,fontWeight:700}}>{s.side} SIDE</div>
-              <RgSV size="sm" style={{color:isB?'#14241f':'#fffdf7',marginTop:3}}>{s.battleWinPct.toFixed(1)}%</RgSV>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,opacity:0.65,marginTop:2,color:isB?'#14241f':'#fffdf7'}}>{s.battles} btl &middot; PPB {s.ppb>=0?'+':''}{s.ppb.toFixed(2)}</div>
-            </div>
-          </div>);})}
-        </div>
-        <h3 style={{margin:'0 0 8px',fontFamily:"'Space Grotesk',system-ui",fontSize:12,fontWeight:600,color:'#14241f'}}>Points Distribution</h3>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,color:'var(--teal-deep)',fontWeight:600,letterSpacing:'0.06em',marginBottom:8}}>NET {totalNet>=0?'+':''}{totalNet} &middot; <span style={{color:'#14241f'}}>+{totalScored} / -{totalAllowed}</span></div>
-        <div style={{display:'flex',height:18,borderRadius:3,overflow:'hidden',border:'1px solid var(--rule)',marginBottom:4}}>
-          {pointsDetail.map((p,i)=><div key={i} style={{width:(totalScored>0?(p.scored/totalScored)*100:33)+'%',background:cColors[i],display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'IBM Plex Mono',monospace",fontSize:9,fontWeight:700,color:i===2?'var(--ink)':'white'}}>{totalScored>0&&(p.scored/totalScored*100)>12&&bname(p.combo)}</div>)}
-        </div>
-        <div style={{display:'flex',height:18,borderRadius:3,overflow:'hidden',border:'1px solid var(--rule)',opacity:0.5,marginBottom:10}}>
-          {pointsDetail.map((p,i)=><div key={i} style={{width:(totalAllowed>0?(p.allowed/totalAllowed)*100:33)+'%',background:cColors[i],display:'flex',alignItems:'center',justifyContent:'center',fontFamily:"'IBM Plex Mono',monospace",fontSize:9,fontWeight:700,color:i===2?'var(--ink)':'white'}}>{totalAllowed>0&&(p.allowed/totalAllowed*100)>12&&bname(p.combo)}</div>)}
-        </div>
-        <table style={{width:'100%',borderCollapse:'collapse',fontSize:10}}>
-          <thead><tr style={{borderBottom:'1px solid var(--rule)'}}><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Combo</th><th style={{...rg_thS(36),color:'#14241f'}}>Scored</th><th style={{...rg_thS(36),color:'#14241f'}}>Allow</th><th style={{...rg_thS(40),color:'#14241f'}}>Net</th></tr></thead>
-          <tbody>{pointsDetail.map((p,i)=><tr key={i} style={{borderBottom:'1px solid var(--rule-soft)'}}><td style={{...rg_tdS,textAlign:'left',display:'flex',alignItems:'center',gap:6,padding:'4px 6px'}}><span style={{width:7,height:7,borderRadius:2,background:cColors[i],flexShrink:0,display:'inline-block'}}/><span style={{fontWeight:700,fontFamily:"'Space Grotesk',system-ui",fontSize:10,color:'#14241f'}}>{bname(p.combo)}</span></td><td style={{...rg_tdS,color:'#14241f',padding:'4px 6px'}}>{p.scored}</td><td style={{...rg_tdS,color:'#14241f',padding:'4px 6px'}}>{p.allowed}</td><td style={{...rg_tdS,padding:'4px 6px',fontWeight:700,color:p.net>=0?'var(--teal-deep)':'var(--danger)'}}>{p.net>0?'+':''}{p.net}</td></tr>)}</tbody>
-        </table>
-      </div>
-    </div>
-
-    {/* ── COMBO SIDE PPB CHART — full width below the two-column grid ──────── */}
-    {(()=>{
-      const bars=comboSidePPB||[];
-      if(bars.length===0) return null;
-      const palette=[
-        {side:'B',color:'#2ea89d'},   // C1 B — teal
-        {side:'X',color:'#1a3a6b'},   // C1 X — dark blue
-        {side:'B',color:'#7c3aed'},   // C2 B — purple
-        {side:'X',color:'#7f1d1d'},   // C2 X — maroon
-        {side:'B',color:'#f6d335'},   // C3 B — yellow
-        {side:'X',color:'#16a34a'},   // C3 X — green
-      ];
-      // Fixed ±1.5 PPB axis — bars that exceed ±1.5 are clamped visually but labelled with true value
-      const maxAbs=1.5;
-      const chartW=704, chartH=260;
-      const padL=46, padR=14, padT=16, padB=36;
-      const innerW=chartW-padL-padR, innerH=chartH-padT-padB;
-      const zeroY=padT+innerH/2;
-      const ppbToY=ppb=>zeroY-(Math.max(-maxAbs,Math.min(maxAbs,ppb))/maxAbs)*(innerH/2);
-      const nGroups=bars.length;
-      const groupW=innerW/nGroups;
-      const barW=Math.min(42,groupW*0.30);
-      const barGap=5;
-      const groupCenterX=idx=>padL+groupW*idx+groupW/2;
-      const bX=(idx,si)=>groupCenterX(idx)+(si===0?-(barW+barGap/2):barGap/2);
-      const yTicks=[-1.5,-1,-0.5,0,0.5,1,1.5];
-      return(
-        <div style={{marginTop:14,borderTop:'1px solid var(--rule)',paddingTop:12}}>
-          <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:6}}>
-            <h3 style={{margin:0,fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:700,color:'#14241f'}}>Combo Side PPB</h3>
-            <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,color:'#14241f',letterSpacing:'0.06em'}}>Points per battle · B-side vs X-side · zero line = breakeven · capped at ±1.50</div>
-          </div>
-          {/* Legend removed — color identity shown in label text */}
-          <svg width={chartW} height={chartH} viewBox={`0 0 ${chartW} ${chartH}`}
-            style={{display:'block',overflow:'visible',width:'100%',maxWidth:'100%'}}>
-            {/* Quadrant shading */}
-            <rect x={padL} y={padT} width={innerW} height={innerH/2}
-              fill="rgba(46,168,157,0.04)"/>
-            <rect x={padL} y={zeroY} width={innerW} height={innerH/2}
-              fill="rgba(194,58,42,0.04)"/>
-            {/* Y gridlines + tick labels */}
-            {yTicks.map(v=>{
-              const y=ppbToY(v);
-              const isZero=v===0;
-              return(
-                <g key={v}>
-                  <line x1={padL} y1={y} x2={chartW-padR} y2={y}
-                    stroke={isZero?'var(--rule-soft)':'var(--rule)'}
-                    strokeWidth={isZero?2:0.7}
-                    strokeDasharray={isZero?'none':'4 3'}/>
-                  <text x={padL-6} y={y} textAnchor="end" dominantBaseline="middle"
-                    style={{fontFamily:'IBM Plex Mono,monospace',fontSize:9,
-                      fill:'#14241f',
-                      fontWeight:isZero?700:500}}>
-                    {isZero?'0.00':(v>0?'+':'')+v.toFixed(2)}
-                  </text>
-                </g>
-              );
-            })}
-            {/* Chart border */}
-            <rect x={padL} y={padT} width={innerW} height={innerH}
-              fill="none" stroke="var(--rule)" strokeWidth={1}/>
-            {/* Bars */}
-            {bars.map((b,i)=>{
-              const sides2=[
-                {val:b.B.ppb,pal:palette[i*2],  battles:b.B.battles},
-                {val:b.X.ppb,pal:palette[i*2+1],battles:b.X.battles},
-              ];
-              return sides2.map((s,si)=>{
-                if(s.val===null) return null;
-                const x=bX(i,si);
-                const clamped=Math.max(-maxAbs,Math.min(maxAbs,s.val));
-                const barH=Math.abs(clamped)/maxAbs*(innerH/2);
-                const y=clamped>=0?zeroY-barH:zeroY;
-                const isYellow=s.pal.color==='#f6d335';
-                const labelColor=isYellow?'#8a7100':s.pal.color;
-                const labelY=clamped>=0?y-5:y+Math.max(1,barH)+11;
-                return(
-                  <g key={i+'-'+si}>
-                    <rect x={x} y={y} width={barW} height={Math.max(1.5,barH)}
-                      fill={s.pal.color} rx={2}
-                      stroke={isYellow?'#c8aa20':'none'} strokeWidth={isYellow?1:0}/>
-                    <text x={x+barW/2} y={labelY} textAnchor="middle"
-                      style={{fontFamily:'IBM Plex Mono,monospace',fontSize:9,
-                        fill:labelColor,fontWeight:700}}>
-                      {s.val>0?'+':''}{s.val.toFixed(2)}
-                    </text>
-                    <text x={x+barW/2} y={labelY+(clamped>=0?-9:9)} textAnchor="middle"
-                      style={{fontFamily:'IBM Plex Mono,monospace',fontSize:7.5,
-                        fill:'#14241f',fontWeight:400}}>
-                      {s.battles}btl
-                    </text>
-                    {/* B / X side label at the zero line */}
-                    <text x={x+barW/2} y={zeroY+(clamped>=0?10:-4)} textAnchor="middle"
-                      style={{fontFamily:'IBM Plex Mono,monospace',fontSize:8,
-                        fill:'#14241f',fontWeight:700,letterSpacing:'0.06em'}}>
-                      {s.pal.side}
-                    </text>
-                  </g>
-                );
-              });
-            })}
-            {/* Combo group labels at bottom */}
-            {bars.map((b,i)=>(
-              <text key={i} x={groupCenterX(i)} y={chartH-6} textAnchor="middle"
-                style={{fontFamily:'Space Grotesk,system-ui',fontSize:11,fill:'#14241f',
-                  fontWeight:700,letterSpacing:'-0.01em'}}>
-                {b.shortName}
-              </text>
-            ))}
-            {/* +/− zone labels */}
-            <text x={padL+6} y={padT+10} textAnchor="start"
-              style={{fontFamily:'IBM Plex Mono,monospace',fontSize:8,fill:'rgba(46,168,157,0.5)',
-                fontWeight:700,letterSpacing:'0.1em',textTransform:'uppercase'}}>POSITIVE</text>
-            <text x={padL+6} y={chartH-padB-6} textAnchor="start"
-              style={{fontFamily:'IBM Plex Mono,monospace',fontSize:8,fill:'rgba(194,58,42,0.5)',
-                fontWeight:700,letterSpacing:'0.1em',textTransform:'uppercase'}}>NEGATIVE</text>
-          </svg>
-        </div>
-      );
-    })()}
-  </RgPage>);
-}
-
-
-// §06 MATCH RECAP (paginated — 5 matches per page max; top cut auto-separates)
-function RgMatchRecapPages({data,accent,startPageNum,total}){
-  const{matchRecap,matchResultStrip}=data;
-  const swissRounds=(matchResultStrip&&matchResultStrip.swissRounds)||5;
-  const MATCHES_PER_PAGE=5;
-  const chunks=[];
-  for(let i=0;i<matchRecap.length;i+=MATCHES_PER_PAGE) chunks.push(matchRecap.slice(i,i+MATCHES_PER_PAGE));
-  if(chunks.length===0) chunks.push([]);
-  return React.createElement(React.Fragment,null,...chunks.map((pageMatches,pi)=>{
-    const pageStartIdx=pi*MATCHES_PER_PAGE;
-    return(
-    <RgPage key={pi} num={startPageNum+pi} total={total||rg_TOTAL_PAGES} label={'Match Recap'+(chunks.length>1?' ('+(pi+1)+'/'+chunks.length+')':'')}>
-      <RgST num={rg_secNum(startPageNum,"06")} title="Match Recap" sub={'Every match \u00b7 Numbers only'+(chunks.length>1?' \u00b7 '+(pi+1)+'/'+chunks.length:'')}/>
-      {pi===0&&<p style={{margin:'0 0 10px',fontSize:10,color:'#14241f',fontFamily:"'Barlow',system-ui",lineHeight:1.4}}>Opponent combos shown. W-L = that combo vs you this match. Combo PPB = that combo's efficiency against you in this match only.</p>}
-      <div style={{display:'flex',flexDirection:'column',gap:8}}>
-        {pageMatches.map((m,i)=>{
-          const globalIdx=pageStartIdx+i;
-          const isWin=m.result==='WIN';
-          const isFirstTopCut=globalIdx===swissRounds;
-          if(m.bye){
-            return(<React.Fragment key={i}>
-              <div style={{border:'1px solid var(--rule)',borderRadius:5,overflow:'hidden'}}>
-                <div style={{display:'flex',alignItems:'center',gap:10,padding:'7px 12px',background:'var(--paper-soft)'}}>
-                  <div style={{padding:'3px 8px',borderRadius:3,background:'#8a948f',color:'white',fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5,fontWeight:700,letterSpacing:'0.1em',flexShrink:0,WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>BYE</div>
-                  <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:700,color:'#14241f'}}>Round {m.round} &middot; Bye</div>
-                  <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5,color:'#14241f',marginLeft:'auto'}}>Counted as a win &middot; no battles played</div>
-                </div>
-              </div>
-            </React.Fragment>);
-          }
-          return(<React.Fragment key={i}>
-            {isFirstTopCut&&<div style={{display:'flex',alignItems:'center',gap:10,margin:'4px 0 2px'}}>
-              <div style={{flex:1,height:1,background:'var(--teal-deep)'}}/>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8.5,letterSpacing:'0.18em',color:'var(--teal-deep)',fontWeight:700,padding:'2px 8px',border:'1px solid var(--teal-deep)',borderRadius:3}}>TOP CUT</div>
-              <div style={{flex:1,height:1,background:'var(--teal-deep)'}}/>
-            </div>}
-            <div style={{border:'1px solid var(--rule)',borderRadius:5,overflow:'hidden'}}>
-              <div style={{display:'flex',alignItems:'center',gap:10,padding:'7px 12px',background:'var(--paper-soft)',borderBottom:'1px solid var(--rule-soft)'}}>
-                <div style={{padding:'3px 8px',borderRadius:3,background:isWin?'var(--teal-deep)':'var(--danger)',color:'white',fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5,fontWeight:700,letterSpacing:'0.1em',flexShrink:0,WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>{m.result}</div>
-                <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:13,fontWeight:700,color:'#14241f'}}>vs {m.opponent}</div>
-                <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9.5,color:'#14241f',marginLeft:'auto'}}>{m.setW}-{m.setL} sets &middot; {m.battles} btl &middot; NET {m.net>=0?'+':''}{m.net} &middot; PPB <span style={{color:m.mPPB>=0?'var(--teal-deep)':'var(--danger)',fontWeight:700}}>{m.mPPB>=0?'+':''}{m.mPPB.toFixed(2)}</span></div>
-              </div>
-              <div style={{padding:'5px 12px'}}>
-                <table style={{width:'100%',borderCollapse:'collapse',fontSize:10}}>
-                  <thead><tr style={{borderBottom:'1px solid var(--rule-soft)'}}><th style={{...rg_thS('auto','left'),color:'#14241f'}}>Opp Combo</th><th style={{...rg_thS(54),color:'#14241f'}}>W-L (match)</th><th style={{...rg_thS(74),color:'#14241f'}}>Combo PPB</th></tr></thead>
-                  <tbody>{m.topCombos.length===0
-                    ?<tr><td colSpan={3} style={{...rg_tdS,textAlign:'center',color:'#14241f',padding:'4px 6px',fontSize:9.5}}>No combo data</td></tr>
-                    :m.topCombos.map((c,j)=><tr key={j} style={{borderBottom:j<m.topCombos.length-1?'1px solid var(--rule-soft)':'none'}}>
-                      <td style={{...rg_tdS,color:'#14241f',textAlign:'left',padding:'4px 6px',fontFamily:"'Space Grotesk',system-ui",fontSize:10.5,fontWeight:500}}>{c.shortName}</td>
-                      <td style={{...rg_tdS,color:'#14241f',padding:'4px 6px',fontSize:10}}>{c.w}-{c.l}</td>
-                      <td style={{...rg_tdS,padding:'4px 6px',fontWeight:700,fontSize:10,color:c.matchPPB>=0?'var(--teal-deep)':'var(--danger)'}}>{c.matchPPB>0?'+':''}{c.matchPPB.toFixed(2)}</td>
-                    </tr>)}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          </React.Fragment>);
-        })}
-      </div>
-    </RgPage>
-    );
+async function rg_loadBladeImages(names){
+  const need=names.filter(n=>!(n in RG_IMG));
+  if(!need.length) return;
+  const idx=await rg_loadPartsIndex();
+  await Promise.all(need.map(async n=>{
+    const f=rg_bladeFile(n,idx);
+    if(!f){RG_IMG[n]=null;return;}
+    try{RG_IMG[n]=await rg_fetchDataURL(f);}catch(e){RG_IMG[n]=null;}
   }));
 }
+function RgBlade({combo,size}){
+  const src=RG_IMG[combo];
+  if(!src) return <div style={{width:size,height:size,flexShrink:0}}/>; // no picture: keep the space empty
+  return <img src={src} alt={combo} style={{width:size,height:size,objectFit:'contain',flexShrink:0}}/>;
+}
 
-
-// §05 PLAYER PROFILE
-function RgPlayerProfilePage({data,accent,pageNum,total}){
-  const profile=data.profile;
-  if(!profile) return null;
-  const{archetype,tagline,description,highlightAxes,scores,allScores}=profile;
-
-  const isApex=archetype.startsWith('Apex');
-  const archetypeColor=isApex?accent:'var(--teal-deep)';
-  const archetypeTextColor=isApex?'#14241f':'#fffdf7';
-
-  // ── PENTAGON ──────────────────────────────────────────────────────────────
-  const axes=[
-    {key:'E',  label:'Efficiency',   angle:-90},
-    {key:'Ag', label:'Aggression',   angle:-90+72},
-    {key:'Dk', label:'Deck',         angle:-90+144},
-    {key:'Ad', label:'Adaptability', angle:-90+216},
-    {key:'Cl', label:'Clutch',       angle:-90+288},
-  ];
-
-  const svgW=310, svgH=270;
-  const cx=svgW/2, cy=svgH/2+6;
-  const maxR=96;
-  const labelGap=18;
-
-  function polarXY(angleDeg,r){
-    const rad=angleDeg*Math.PI/180;
-    return{x:cx+r*Math.cos(rad),y:cy+r*Math.sin(rad)};
-  }
-
-  const playerPts=axes.map(a=>polarXY(a.angle,(scores[a.key]||0)/100*maxR));
-  const playerPolyStr=playerPts.map(p=>`${p.x},${p.y}`).join(' ');
-  const controlPts=axes.map(a=>polarXY(a.angle,0.5*maxR));
-  const controlPolyStr=controlPts.map(p=>`${p.x},${p.y}`).join(' ');
-  const ringPcts=[20,40,60,80,100];
-  function ringPolyStr(pct){
-    return axes.map(a=>{const p=polarXY(a.angle,pct/100*maxR);return `${p.x},${p.y}`;}).join(' ');
-  }
-  function labelProps(angle){
-    const rad=angle*Math.PI/180;
-    const cosA=Math.cos(rad);const sinA=Math.sin(rad);
-    let anchor='middle';
-    if(cosA>0.15) anchor='start';
-    else if(cosA<-0.15) anchor='end';
-    let dy='0.35em';
-    if(sinA<-0.7) dy='-0.5em';
-    else if(sinA>0.7) dy='1em';
-    return{anchor,dy};
-  }
-
-  function AxisBar({label,score,highlighted}){
-    const barColor=highlighted?accent:'var(--teal)';
-    const hl=highlighted;
-    return(
-      <div style={{display:'grid',gridTemplateColumns:'82px 1fr 24px',alignItems:'center',gap:8,marginBottom:6}}>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8,letterSpacing:'0.1em',
-          color:'#14241f',fontWeight:hl?700:500,textTransform:'uppercase',
-          textAlign:'right',whiteSpace:'nowrap'}}>
-          {label}{hl&&<span style={{marginLeft:4,color:accent}}>★</span>}
+// ── Page shell: background, rings, header, footer ───────────────────────────
+function RgRings({big}){
+  const g=big?{cx:660,cy:250,r:[155,211,273],o:[0.30,0.18,0.10,1.00]}:{cx:800,cy:40,r:[138,187,242],o:[0.21,0.13,0.07,0.70]};
+  const gold=a=>'rgba(242,193,78,'+a.toFixed(2)+')';
+  return(<svg aria-hidden="true" width="816" height="1056" viewBox="0 0 816 1056" style={{position:'absolute',left:0,top:0}}>
+    <circle cx={g.cx} cy={g.cy} r={g.r[0]} fill="none" stroke={gold(g.o[0])} strokeWidth="2.5"/>
+    <circle cx={g.cx} cy={g.cy} r={g.r[1]} fill="none" stroke={gold(g.o[1])} strokeWidth="2" strokeDasharray="4 12"/>
+    <circle cx={g.cx} cy={g.cy} r={g.r[2]} fill="none" stroke={gold(g.o[2])} strokeWidth="2"/>
+    <path d={'M '+(g.cx-g.r[0])+' '+g.cy+' A '+g.r[0]+' '+g.r[0]+' 0 0 1 '+g.cx+' '+(g.cy-g.r[0])} fill="none" stroke={gold(g.o[3])} strokeWidth="6" strokeLinecap="round"/>
+  </svg>);
+}
+function RgPage({data,num,total,label,bigRings,children}){
+  const ev=(data&&data.event)||{};
+  const name=rg_up(data&&data.player&&data.player.name);
+  return(
+    <div style={{width:816,height:1056,position:'relative',overflow:'hidden',flexShrink:0,
+      background:'radial-gradient(circle at 92% 6%, rgba(242,193,78,0.16) 0%, rgba(242,193,78,0) 38%), #0E1122',
+      fontFamily:RG_INTER,color:RG_C.text,breakAfter:'page',pageBreakAfter:'always',
+      WebkitPrintColorAdjust:'exact',printColorAdjust:'exact',
+      boxShadow:'0 2px 4px rgba(0,0,0,0.08),0 20px 60px -20px rgba(0,0,0,0.25)'}}>
+      <RgRings big={bigRings}/>
+      <div style={{position:'absolute',left:48,top:36,display:'flex',alignItems:'center',gap:14}}>
+        <img src={rg_LOGO_SRC} alt="NCBL logo" style={{width:68,height:68,objectFit:'contain'}}/>
+        <div style={{display:'flex',flexDirection:'column',gap:4,maxWidth:470}}>
+          <RgLbl size={12} ls={3} color={RG_C.text}>NorCal Beyblade League</RgLbl>
+          <RgBig size={22} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{'Player Report · '+name}</RgBig>
         </div>
-        <div style={{position:'relative',height:6,background:'var(--rule)',borderRadius:4,overflow:'hidden'}}>
-          <div style={{position:'absolute',left:0,top:0,height:'100%',
-            width:Math.min(100,score)+'%',background:barColor,borderRadius:4}}/>
-          <div style={{position:'absolute',top:0,bottom:0,left:'50%',width:2,
-            marginLeft:-1,background:'var(--ink-dim)',borderRadius:1}}/>
-        </div>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,fontWeight:700,
-          color:'#14241f',textAlign:'left'}}>{score}</div>
       </div>
-    );
-  }
+      <div style={{position:'absolute',right:48,top:44,display:'flex',flexDirection:'column',alignItems:'flex-end',gap:6}}>
+        <RgBig size={22} color={RG_C.gold}>{rg_pad2(num)+' / '+rg_pad2(total)}</RgBig>
+        <RgLbl size={11} ls={2}>{label}</RgLbl>
+      </div>
+      {children}
+      <div style={{position:'absolute',left:48,right:48,bottom:26,display:'flex',justifyContent:'space-between'}}>
+        <RgLbl size={11} ls={2}>{rg_up(ev.name)+' · '+rg_shortDate(ev.date)}</RgLbl>
+        <RgLbl size={11} ls={2}>ncblast.pages.dev</RgLbl>
+      </div>
+    </div>
+  );
+}
+function RgTitle({kicker,title}){
+  return(<RgAt top={136}><div style={{display:'flex',flexDirection:'column',gap:8}}>
+    <RgLbl size={13} ls={4} color={RG_C.gold}>{kicker}</RgLbl>
+    <RgBig size={48}>{title}</RgBig>
+  </div></RgAt>);
+}
+// A small "label → big value → caption" stat used on pages 1 and 2.
+function RgStat({label,value,caption,valueSize,labelLs=3,valueColor}){
+  return(<div style={{display:'flex',flexDirection:'column',gap:8,minWidth:0}}>
+    <RgLbl size={11} ls={labelLs} color={RG_C.gold}>{label}</RgLbl>
+    <RgBig size={valueSize} color={valueColor||RG_C.text}>{value}</RgBig>
+    <RgLbl size={11} ls={2}>{caption}</RgLbl>
+  </div>);
+}
 
-  const allArchetypes=[
-    ['Apex Aggressor','Dominant everywhere. Closes hard.'],
-    ['Apex Grinder','Dominant everywhere. Methodical.'],
-    ['Time Bomb','Dangerous when cornered. Explosive.'],
-    ['Cold-Blooded','Calm under pressure. Wins clean.'],
-    ['Dynamo','Aggressive across all three combos.'],
-    ['The Survivor','Structured and patient.'],
-    ['Storm Chaser','Aggressive and adaptable.'],
-    ['La Cucaracha','Adapts to anything. Never goes away.'],
-    ['The Strategist','Clutch and structured.'],
-    ['The Wall','Adapts and recovers.'],
-    ['The Chameleon','Full deck, all conditions.'],
-    ['The Specialist','One strong axis. Thin deck.'],
-  ];
+// ── Shared lookups ──────────────────────────────────────────────────────────
+// Every match in order, Swiss first then top cut, with its round label and opponent.
+function rg_runItems(data){
+  const st=data.matchResultStrip||{};const rec=data.matchRecap||[];
+  const sw=st.swiss||[],tc=st.topCut||[];
+  const opp=(m,r)=>(r&&r.opponent)||String(m.match||'').split(/\s+vs\.?\s+/i).pop()||'';
+  return sw.map((m,i)=>({...m,stage:'Swiss',round:m.round||i+1,opponent:m.bye?'':opp(m,rec[i])}))
+    .concat(tc.map((m,i)=>({...m,stage:'Top Cut',round:i+1,opponent:opp(m,rec[sw.length+i])})));
+}
+function rg_stageRecord(items,stage){
+  const list=items.filter(m=>m.stage===stage);
+  return {w:list.filter(m=>m.result==='win').length,l:list.filter(m=>m.result==='loss').length,n:list.length};
+}
+const rg_comboStat=(data,name)=>(data.allComboDeck||data.deck||[]).find(c=>c.name===name)||null;
+const rg_comboPeer=(data,name)=>(data.peerComparison||[]).find(p=>p.comboName===name)||null;
+const rg_hasField=p=>!!(p&&p.fieldAvgWinPct!=null&&p.rankOf>0);
 
-  // ── SCATTER PLOT (Aggression × Efficiency) ───────────────────────────────
-  // Square plot, center aligned with pentagon center
-  const scSize=310;
-  const scPad={l:28,r:14,t:14,b:28};
-  const scInW=scSize-scPad.l-scPad.r;
-  const scInH=scSize-scPad.t-scPad.b;
-  function scX(ag){return scPad.l+ag/100*scInW;}
-  function scY(eff){return scPad.t+(1-eff/100)*scInH;}
-  const midX=scX(50), midY=scY(50);
+// ── 01 · PLAYER CARD ────────────────────────────────────────────────────────
+function RgCardPage({data,num,total,label}){
+  const s=data.summary||{};const ev=data.event||{};
+  const name=rg_up(data.player&&data.player.name);
+  const nameSize=rg_fitSize(name,120,48,380);
 
-  // quadrant label positions
-  const qLabels=[
-    {x:scPad.l+4,          y:scPad.t+4,           ax:'start', sub:'Grinder'},
-    {x:scSize-scPad.r-4,   y:scPad.t+4,           ax:'end',   sub:'Apex'},
-    {x:scPad.l+4,          y:scSize-scPad.b-4,    ax:'start', sub:'Survivor'},
-    {x:scSize-scPad.r-4,   y:scSize-scPad.b-4,    ax:'end',   sub:'Aggressor'},
-  ];
+  const place=String(s.placement||'—');const pn=parseInt(place,10);
+  const pColor=pn===1?RG_C.gold:pn===2?RG_C.silver:pn===3?RG_C.bronze:(isNaN(pn)?RG_C.muted:RG_C.text);
+  const pGlow=pn>=1&&pn<=3?'0 0 50px '+rg_rgba(pColor,0.45):'none';
+
+  const sr=s.setRecord||{wins:0,losses:0};const sets=(sr.wins||0)+(sr.losses||0);
+  const mr=s.swissRecord||{wins:0,losses:0};
+
+  const run=rg_runItems(data);
+  const sw=rg_stageRecord(run,'Swiss'),tc=rg_stageRecord(run,'Top Cut');
+  const n=run.length;
+  const wrap=n>8;                              // more than 8 matches: two rows of smaller tiles
+  const cols=wrap?Math.ceil(n/2):Math.max(n,7);
+  const tileH=wrap?100:124;
+  const rows=wrap?2:1;
+  const runBottom=560+27+rows*tileH+(rows-1)*8;
+  const standTop=Math.max(746,runBottom+24);
+  const imgSize=standTop>746?150:170;
+
+  const hlName=(data.highlight&&data.highlight.value)||(data.deck&&data.deck[0]&&data.deck[0].name)||null;
+  const hl=hlName?rg_comboStat(data,hlName):null;
+  const peer=hlName?rg_comboPeer(data,hlName):null;
+  const tierLine=rg_hasField(peer)&&peer.myTier
+    ?'Tier '+peer.myTier+' · '+rg_signed(peer.myGap,1)+'% win rate vs '+peer.rankOf+(peer.rankOf===1?' other':' others')+' on the same combo'
+    :'No other players on this combo';
 
   return(
-    <RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Player Profile">
-      <RgST num={rg_secNum(pageNum,"05")} title="Player Profile" sub="Style fingerprint"/>
+    <RgPage data={data} num={num} total={total} label={label} bigRings>
+      <RgAt top={150} width={480}><div style={{display:'flex',flexDirection:'column',gap:10}}>
+        <RgLbl size={13} ls={4} color={RG_C.gold}>Player Report</RgLbl>
+        <RgBig size={nameSize} style={{minHeight:108,display:'flex',alignItems:'flex-end'}}>{name}</RgBig>
+        <RgLbl size={13} ls={2} color={RG_C.text} style={{marginTop:6}}>{[ev.name,ev.location,rg_shortDate(ev.date)].filter(Boolean).map(rg_up).join(' · ')}</RgLbl>
+        <RgLbl size={12} ls={2}>{rg_up(ev.format||'').replace(/(\w)-(\w)/g,'$1 $2')}</RgLbl>
+      </div></RgAt>
 
-      {/* ── ARCHETYPE CARD ─────────────────────────────────────────────────── */}
-      <div style={{background:archetypeColor,borderRadius:8,padding:'12px 18px',marginBottom:10,
-        border:'2px solid var(--ink)',boxShadow:'4px 4px 0 var(--ink)',position:'relative',overflow:'hidden',WebkitPrintColorAdjust:'exact',printColorAdjust:'exact'}}>
-        <div style={{position:'absolute',right:-16,top:-28,fontFamily:"'Space Grotesk',system-ui",
-          fontSize:110,fontWeight:900,color:'rgba(255,255,255,0.07)',lineHeight:1,pointerEvents:'none',
-          letterSpacing:'-0.06em',userSelect:'none'}}>★</div>
-        <div style={{display:'flex',alignItems:'center',gap:20,position:'relative'}}>
-          <div style={{flex:1,minWidth:0}}>
-            <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.22em',
-              color:isApex?'var(--teal-deep)':'rgba(255,255,255,0.6)',fontWeight:700,marginBottom:2}}>ARCHETYPE</div>
-            <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:24,fontWeight:900,
-              letterSpacing:'-0.02em',color:archetypeTextColor,lineHeight:1,marginBottom:3}}>{archetype}</div>
-            <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,
-              color:isApex?'var(--teal-deep)':'rgba(255,255,255,0.7)',letterSpacing:'0.06em',
-              fontStyle:'italic'}}>{tagline}</div>
-          </div>
-          <div style={{flex:2,fontFamily:"'Barlow',system-ui",fontSize:11,
-            color:isApex?'var(--ink-soft)':'rgba(255,255,255,0.88)',lineHeight:1.5}}>{description}</div>
-        </div>
+      <div style={{position:'absolute',right:48,top:140,display:'flex',flexDirection:'column',alignItems:'flex-end',gap:6}}>
+        <RgBig size={isNaN(pn)?96:170} color={pColor} style={{textShadow:pGlow,minHeight:153,display:'flex',alignItems:'center'}}>{rg_up(place)}</RgBig>
+        <RgLbl size={12} ls={3}>Final Placement</RgLbl>
       </div>
 
-      {/* ── MAIN SECTION: centered vertically in remaining space ── */}
-      <div style={{flex:1,display:'flex',flexDirection:'column',justifyContent:'center',minHeight:0}}>
-      <div style={{display:'flex',gap:20,alignItems:'flex-start'}}>
+      <RgAt top={380}><div style={{...RG_BAND,padding:'22px 24px'}}>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(4, minmax(0, 1fr))',gap:16}}>
+          <RgStat label="Record" value={rg_rec(mr.wins,mr.losses)} caption={'Matches · '+sets+' sets'} valueSize={52}/>
+          <RgStat label="Win %" value={rg_pctTxt(s.overallWinPct)} caption={(s.totalBattles||0)+' battles'} valueSize={52}/>
+          <RgStat label="PPB" value={rg_signed(s.overallPPB)} caption="Net pts ÷ battles" valueSize={52} valueColor={rg_signColor(s.overallPPB)}/>
+          <RgStat label="Set Win %" value={sets?rg_pctTxt(sr.wins/sets*100):'—'} caption={rg_rec(sr.wins,sr.losses)+' in sets'} valueSize={52}/>
+        </div>
+      </div></RgAt>
 
-        {/* LEFT: axis bars + pentagon stacked */}
-        <div style={{display:'flex',flexDirection:'column',flex:'0 0 auto'}}>
-
-          {/* Axis bars */}
-          <div style={{marginBottom:2}}>
-            <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:5}}>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.14em',
-                color:'#14241f',fontWeight:600,textTransform:'uppercase'}}>Axis Scores</div>
-              <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7,color:'#14241f',
-                letterSpacing:'0.05em',marginLeft:8}}>pct rank · ★ defining · tick = avg</div>
-            </div>
-            <AxisBar label="Efficiency"    score={scores.E||0}  highlighted={isApex}/>
-            <AxisBar label="Aggression"    score={scores.Ag||0} highlighted={highlightAxes.some(h=>/aggr/i.test(h))}/>
-            <AxisBar label="Clutch"        score={scores.Cl||0} highlighted={highlightAxes.some(h=>/clut/i.test(h))}/>
-            <AxisBar label="Deck Usage"    score={scores.Dk||0} highlighted={highlightAxes.some(h=>/deck/i.test(h))}/>
-            <AxisBar label="Adaptability"  score={scores.Ad||0} highlighted={highlightAxes.some(h=>/adapt/i.test(h))}/>
-          </div>
-
-          {/* Pentagon */}
-          <div style={{display:'flex',flexDirection:'column',alignItems:'center'}}>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8,letterSpacing:'0.12em',
-            color:'#14241f',fontWeight:600,textTransform:'uppercase',marginBottom:2,
-            display:'flex',gap:12,alignItems:'center'}}>
-            <span>Style Radar</span>
-            <span style={{color:'#14241f',fontWeight:400,display:'flex',alignItems:'center',gap:4}}>
-              <svg width={14} height={6} style={{display:'inline-block',verticalAlign:'middle'}}>
-                <line x1={0} y1={3} x2={14} y2={3} stroke="var(--rule)" strokeWidth={1.5} strokeDasharray="3 2"/>
-              </svg>avg
-            </span>
-          </div>
-          <svg width={svgW} height={svgH} viewBox={`0 0 ${svgW} ${svgH}`}
-            style={{display:'block',overflow:'visible'}}>
-            {ringPcts.map((pct,i)=>(
-              <polygon key={i} points={ringPolyStr(pct)}
-                fill={pct===100?'rgba(0,0,0,0.025)':'none'}
-                stroke="var(--rule)" strokeWidth={pct===100?1.2:0.6}/>
-            ))}
-            {axes.map((a,i)=>{
-              const p=polarXY(a.angle,maxR);
-              return <line key={i} x1={cx} y1={cy} x2={p.x} y2={p.y} stroke="var(--rule)" strokeWidth={1}/>;
-            })}
-            <polygon points={controlPolyStr} fill="rgba(0,0,0,0.05)"
-              stroke="var(--rule)" strokeWidth={1.5} strokeDasharray="5 3"/>
-            <polygon points={playerPolyStr}
-              fill={isApex?'rgba(246,211,53,0.20)':'rgba(46,168,157,0.18)'}
-              stroke={isApex?accent:'var(--teal)'} strokeWidth={2.5}/>
-            {playerPts.map((p,i)=>{
-              const key=axes[i].key;
-              const isHl=highlightAxes.some(h=>h.toLowerCase().replace(/\s/g,'').includes(key.toLowerCase()));
-              return <circle key={i} cx={p.x} cy={p.y} r={isHl?5.5:3}
-                fill={isHl?accent:(isApex?accent:'var(--teal)')}
-                stroke="var(--paper)" strokeWidth={1.5}/>;
-            })}
-            {axes.map((a,i)=>{
-              const lp=polarXY(a.angle,maxR+labelGap);
-              const{anchor,dy}=labelProps(a.angle);
-              return(
-                <text key={i} x={lp.x} y={lp.y} textAnchor={anchor} dy={dy}
-                  style={{fontFamily:'IBM Plex Mono,monospace',fontSize:9,fill:'#14241f',
-                    fontWeight:600,letterSpacing:'0.08em',textTransform:'uppercase'}}>
-                  {a.label}
-                </text>
-              );
-            })}
-            <circle cx={cx} cy={cy} r={3} fill="var(--rule)"/>
-          </svg>
-          {/* Translation key */}
-          <div style={{width:svgW,marginTop:2}}>
-            {[
-              {key:'E', label:'Efficiency', def:'Points won minus lost per battle (PPB) vs. the field.'},
-              {key:'Ag',label:'Aggression', def:'How often your wins come from Xtreme or Burst finishes.'},
-              {key:'Cl',label:'Clutch',     def:'Win rate when you\'re behind in a set vs. your baseline.'},
-              {key:'Dk',label:'Deck Usage', def:'How evenly your combos contribute — lower gap = deeper deck.'},
-              {key:'Ad',label:'Adaptability',def:'Consistency across B-side, X-side, and shuffle positions.'},
-            ].map(({key,label,def})=>(
-              <div key={key} style={{display:'flex',gap:6,alignItems:'baseline',marginBottom:3}}>
-                <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7,fontWeight:700,
-                  letterSpacing:'0.1em',color:'var(--teal-deep)',flexShrink:0,width:14,textAlign:'right'}}>{key}</div>
-                <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:7,color:'#14241f',lineHeight:1.4}}>
-                  <span style={{fontWeight:600,color:'#14241f'}}>{label}</span> — {def}
-                </div>
-              </div>
-            ))}
-          </div>
-          </div>{/* end pentagon inner */}
-        </div>{/* end LEFT column */}
-
-        {/* RIGHT: Scatter plot — padded down so its center aligns with pentagon center */}
-        <div style={{flex:1,display:'flex',flexDirection:'column',minWidth:0,paddingTop:88}}>
-          <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:8,letterSpacing:'0.12em',
-            color:'#14241f',fontWeight:600,textTransform:'uppercase',marginBottom:4,
-            display:'flex',gap:12,alignItems:'center'}}>
-            <span>Field Style Map</span>
-            <span style={{color:'#14241f',fontWeight:400}}>Aggression × Efficiency · all players</span>
-          </div>
-          <svg width={scSize} height={scSize} viewBox={`0 0 ${scSize} ${scSize}`}
-            style={{display:'block',overflow:'visible',maxWidth:'100%'}}>
-            {/* Quadrant fills */}
-            <rect x={scPad.l} y={scPad.t} width={midX-scPad.l} height={midY-scPad.t}
-              fill="rgba(46,168,157,0.05)"/>
-            <rect x={midX} y={scPad.t} width={scSize-scPad.r-midX} height={midY-scPad.t}
-              fill="rgba(246,211,53,0.07)"/>
-            <rect x={scPad.l} y={midY} width={midX-scPad.l} height={scSize-scPad.b-midY}
-              fill="rgba(0,0,0,0.03)"/>
-            <rect x={midX} y={midY} width={scSize-scPad.r-midX} height={scSize-scPad.b-midY}
-              fill="rgba(194,58,42,0.05)"/>
-            {/* Quadrant labels */}
-            {qLabels.map((q,i)=>(
-              <text key={i} x={q.x} y={q.y+9} textAnchor={q.ax}
-                style={{fontFamily:'IBM Plex Mono,monospace',fontSize:7,fill:'var(--ink-faint)',
-                  fontWeight:600,letterSpacing:'0.06em',textTransform:'uppercase'}}>{q.sub}</text>
-            ))}
-            {/* Grid lines */}
-            <line x1={scPad.l} y1={midY} x2={scSize-scPad.r} y2={midY}
-              stroke="var(--rule)" strokeWidth={1} strokeDasharray="4 3"/>
-            <line x1={midX} y1={scPad.t} x2={midX} y2={scSize-scPad.b}
-              stroke="var(--rule)" strokeWidth={1} strokeDasharray="4 3"/>
-            {/* Border */}
-            <rect x={scPad.l} y={scPad.t} width={scInW} height={scInH}
-              fill="none" stroke="var(--rule)" strokeWidth={1}/>
-            {/* Axis labels */}
-            <text x={scPad.l} y={scSize-2} textAnchor="start"
-              style={{fontFamily:'IBM Plex Mono,monospace',fontSize:7.5,fill:'#14241f',
-                fontWeight:600,letterSpacing:'0.1em',textTransform:'uppercase'}}>LOW AG</text>
-            <text x={scSize-scPad.r} y={scSize-2} textAnchor="end"
-              style={{fontFamily:'IBM Plex Mono,monospace',fontSize:7.5,fill:'#14241f',
-                fontWeight:600,letterSpacing:'0.1em',textTransform:'uppercase'}}>HIGH AG</text>
-            <text x={scPad.l-4} y={scPad.t} textAnchor="end" dominantBaseline="middle"
-              style={{fontFamily:'IBM Plex Mono,monospace',fontSize:7.5,fill:'#14241f',
-                fontWeight:600,letterSpacing:'0.1em',textTransform:'uppercase'}}
-              transform={`rotate(-90,${scPad.l-10},${midY})`}>EFF</text>
-            {/* Other players */}
-            {(allScores||[]).filter(s=>s.name!==data.player.name).map((s,i)=>{
-              const px=scX(s.Ag), py=scY(s.E);
-              return(
-                <g key={i}>
-                  <circle cx={px} cy={py} r={4}
-                    fill="var(--ink)" stroke="var(--paper)" strokeWidth={1}/>
-                  <text x={px} y={py-6} textAnchor="middle"
-                    style={{fontFamily:'IBM Plex Mono,monospace',fontSize:6.5,fill:'#14241f',
-                      fontWeight:500}}>
-                    {s.name.split(' ')[0]}
-                  </text>
-                </g>
-              );
-            })}
-            {/* This player — highlighted */}
-            {(()=>{
-              const me=(allScores||[]).find(s=>s.name===data.player.name);
-              if(!me) return null;
-              const px=scX(me.Ag), py=scY(me.E);
-              return(
-                <g>
-                  <circle cx={px} cy={py} r={7}
-                    fill={isApex?accent:'var(--teal)'}
-                    stroke="var(--paper)" strokeWidth={2}/>
-                  <text x={px} y={py-10} textAnchor="middle"
-                    style={{fontFamily:'IBM Plex Mono,monospace',fontSize:7.5,fill:'#14241f',
-                      fontWeight:700,letterSpacing:'0.04em'}}>
-                    {data.player.name.split(' ')[0]}
-                  </text>
-                </g>
-              );
-            })()}
-          </svg>
-        </div>{/* end RIGHT column */}
-      </div>{/* end two-column flex */}
-      </div>{/* end centering wrapper */}
-
-      {/* ── ARCHETYPE GRID ─────────────────────────────────────────────────── */}
-      <div style={{marginTop:8}}>
-        <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:9,letterSpacing:'0.14em',
-          color:'#14241f',fontWeight:600,textTransform:'uppercase',marginBottom:5}}>All Archetypes</div>
-        <div style={{display:'grid',gridTemplateColumns:'repeat(4,1fr)',gap:4}}>
-          {allArchetypes.map(([name,sub],i)=>{
-            const isMe=name===archetype;
+      <RgAt top={560}><div style={{display:'flex',flexDirection:'column',gap:12}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>The Run</RgLbl>
+          <RgLbl size={12} ls={2}>{'Swiss '+rg_rec(sw.w,sw.l)+(tc.n?' · Top Cut '+rg_rec(tc.w,tc.l):'')}</RgLbl>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat('+cols+', minmax(0, 1fr))',gap:8}}>
+          {run.map((m,i)=>{
+            const tile={boxSizing:'border-box',height:tileH,padding:'12px 10px',display:'flex',flexDirection:'column',justifyContent:'space-between',minWidth:0};
+            const roundTxt=m.stage+' '+m.round;
+            if(m.bye) return(
+              <div key={i} style={{...tile,background:'rgba(255,255,255,0.04)',boxShadow:'inset 0 0 0 1px rgba(169,177,214,0.18)',borderRadius:16}}>
+                <RgLbl size={10} ls={2}>{roundTxt}</RgLbl>
+                <RgBig size={wrap?28:34} color={RG_C.muted}>Bye</RgBig>
+                <div style={{height:14}}/>
+                <RgLbl size={10} ls={2}>Win</RgLbl>
+              </div>);
+            const win=m.result==='win';const col=win?RG_C.gold:RG_C.rose;
             return(
-              <div key={i} style={{padding:'4px 6px',borderRadius:4,
-                background:isMe?archetypeColor:'var(--paper-soft)',
-                border:isMe?'2px solid var(--ink)':'1px solid var(--rule)',
-                boxShadow:isMe?'2px 2px 0 var(--ink)':'none'}}>
-                <div style={{fontFamily:"'Space Grotesk',system-ui",fontSize:9,
-                  fontWeight:isMe?800:600,color:isMe?archetypeTextColor:'#14241f',
-                  lineHeight:1.2,marginBottom:1}}>{name}</div>
-                <div style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:6.5,
-                  color:isMe?(isApex?'var(--teal-deep)':'rgba(255,255,255,0.7)'):'#14241f',
-                  lineHeight:1.3}}>{sub}</div>
-              </div>
-            );
+              <div key={i} style={{...tile,...(win?RG_BAND:RG_BAND_LOSS)}}>
+                <RgLbl size={10} ls={2}>{roundTxt}</RgLbl>
+                <RgBig size={wrap?28:34} color={col}>{rg_rec(m.w,m.l)}</RgBig>
+                <div style={{fontFamily:RG_BC,fontWeight:700,fontSize:14,lineHeight:1,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',textTransform:'uppercase'}}>{m.opponent}</div>
+                <RgLbl size={10} ls={2} color={col}>{win?'Win':'Loss'}</RgLbl>
+              </div>);
           })}
         </div>
-      </div>
+      </div></RgAt>
+
+      {hlName&&<RgAt top={standTop}><div style={{...RG_BAND_STRONG,padding:'20px 26px',display:'flex',alignItems:'center',gap:24}}>
+        <RgBlade combo={hlName} size={imgSize}/>
+        <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap:14}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>Standout Combo</RgLbl>
+          <RgBig size={32} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{hlName}</RgBig>
+          <div style={{display:'flex',gap:34}}>
+            {[['Win %',rg_pctTxt(hl&&hl.winPct),RG_C.text],['PPB',rg_signed(hl&&hl.ppb),rg_signColor(hl&&hl.ppb)],['Battles',hl?String(hl.battles):'—',RG_C.text]].map(([l,v,c])=>(
+              <div key={l} style={{display:'flex',flexDirection:'column',gap:6}}>
+                <RgLbl size={11} ls={2}>{l}</RgLbl><RgBig size={44} color={c}>{v}</RgBig>
+              </div>))}
+          </div>
+          <RgLbl size={11} ls={2}>{tierLine}</RgLbl>
+        </div>
+      </div></RgAt>}
     </RgPage>
   );
 }
 
-
-// §PP PRESSURE PROFILE
-function RgPressureProfilePage({data,accent,pageNum,total}){
-  const sd=data.setDynamics||{};
-  const fa=sd.fieldAvg||{};
-  const shutOutRate=sd.shutOutRate??0;
-  const shutOutWins=sd.shutOutWins??0;
-  const shutOutTotal=sd.shutOutTotal??0;
-  const leadConvRate=sd.leadConvRate??0;
-  const closedOut=sd.closedOut??0;
-  const closeoutTotal=sd.closeoutTotal??0;
-  const comebackRate=sd.comebackRate??0;
-  const comebackWins=sd.comebackWins??0;
-  const comebackTotal=sd.comebackTotal??0;
-
-  const cards=[
-    {
-      code:'SOR',
-      label:'Shut-Out Rate',
-      flavor:'FRONT-RUNNER',
-      pct:shutOutRate,
-      num:shutOutWins,
-      den:shutOutTotal,
-      denomLabel:'sets won',
-      fieldAvgPct:fa.avgShutOut??null,
-      description:'How often you win a set while staying ahead the entire time — opponent\'s score never once exceeded yours, start to finish. Pure front-running.',
-      zeroMsg:'No data — needs at least one set win.',
-      accentColor:'var(--teal-deep)',
-      lightColor:'rgba(15,107,103,0.08)',
-    },
-    {
-      code:'FBC',
-      label:'First-Blood Conversion',
-      flavor:'CLOSER',
-      pct:leadConvRate,
-      num:closedOut,
-      den:closeoutTotal,
-      denomLabel:'sets where you won battle 1',
-      fieldAvgPct:fa.avgLeadConv??null,
-      description:'When you win the first battle of a set, how often do you go on to win that set? When you draw first blood, does the lead stick — or do you let it slip away?',
-      zeroMsg:'No data — needs at least one set where you won the opening battle.',
-      accentColor:'#8a5c00',
-      lightColor:'rgba(246,211,53,0.10)',
-    },
-    {
-      code:'CBR',
-      label:'Comeback Rate',
-      flavor:'GRINDER',
-      pct:comebackRate,
-      num:comebackWins,
-      den:comebackTotal,
-      denomLabel:'sets where opponent held the lead',
-      fieldAvgPct:fa.avgComeback??null,
-      description:'Any set where your opponent built a cumulative lead of 2 or more points counts here — a single Spin Finish loss doesn\'t qualify. How often do you win those sets? Down, but not out.',
-      zeroMsg:'No data — needs at least one set where the opponent held a lead.',
-      accentColor:'var(--danger)',
-      lightColor:'rgba(194,58,42,0.07)',
-    },
-  ];
-
-  function StatCard({card}){
-    const hasData=card.den>0;
-    const pct=hasData?card.pct:0;
-    const fillPct=Math.min(100,Math.max(0,pct));
-    const hasField=card.fieldAvgPct!==null;
-    const fieldFillPct=hasField?Math.min(100,Math.max(0,card.fieldAvgPct)):null;
-
-    // Tier vs field average (or absolute if no field data)
-    let tier='',tierColor='#14241f';
-    if(hasData){
-      if(hasField){
-        const gap=pct-card.fieldAvgPct;
-        if(gap>=20){tier='ELITE';tierColor='var(--teal-deep)';}
-        else if(gap>=8){tier='ABOVE AVG';tierColor='var(--teal)';}
-        else if(gap>=-8){tier='NEAR AVG';tierColor='#14241f';}
-        else if(gap>=-20){tier='BELOW AVG';tierColor='#b07a00';}
-        else{tier='WELL BELOW';tierColor='var(--danger)';}
-      } else {
-        if(pct>=80){tier='ELITE';tierColor='var(--teal-deep)';}
-        else if(pct>=65){tier='STRONG';tierColor='var(--teal)';}
-        else if(pct>=50){tier='SOLID';tierColor='#14241f';}
-        else if(pct>=35){tier='DEVELOPING';tierColor='#b07a00';}
-        else{tier='NEEDS WORK';tierColor='var(--danger)';}
-      }
-    }
-
-    // Bar SVG — extra height to fit tick mark label below
-    const barW=160,barH=10,barR=3,tickOverhang=5,labelGap=13;
-    const svgH=barH+2+tickOverhang+labelGap;
-
-    return(
-      <div style={{
-        flex:'1 1 0',
-        display:'flex',
-        flexDirection:'column',
-        border:'2px solid var(--rule)',
-        borderRadius:8,
-        overflow:'hidden',
-        background:'#fffdf7',
-        boxShadow:'3px 3px 0 rgba(20,36,31,0.08)',
-      }}>
-        {/* Top accent strip */}
-        <div style={{height:4,background:card.accentColor,flexShrink:0}}/>
-
-        {/* Header band */}
-        <div style={{
-          background:card.lightColor,
-          borderBottom:'1px solid var(--rule-soft)',
-          padding:'12px 16px 10px',
-        }}>
-          <div style={{
-            fontFamily:"'IBM Plex Mono',monospace",
-            fontSize:8,letterSpacing:'0.22em',fontWeight:700,
-            color:card.accentColor,marginBottom:4,
-          }}>{card.flavor}</div>
-          <div style={{
-            fontFamily:"'Space Grotesk',system-ui",
-            fontSize:13,fontWeight:800,letterSpacing:'-0.01em',
-            color:'#14241f',lineHeight:1.15,
-          }}>{card.label}</div>
-        </div>
-
-        {/* Big number + tier */}
-        <div style={{padding:'18px 16px 0'}}>
-          {hasData?(
-            <div style={{display:'flex',alignItems:'baseline',gap:4}}>
-              <div style={{
-                fontFamily:"'Space Grotesk',system-ui",
-                fontSize:56,fontWeight:900,letterSpacing:'-0.04em',lineHeight:1,
-                color:'#14241f',fontVariantNumeric:'tabular-nums',
-              }}>{pct.toFixed(0)}</div>
-              <div style={{
-                fontFamily:"'Space Grotesk',system-ui",
-                fontSize:22,fontWeight:700,color:'#14241f',lineHeight:1,
-                marginBottom:4,
-              }}>%</div>
+// ── 02 · OVERVIEW ───────────────────────────────────────────────────────────
+function RgDonut({rows,total}){
+  const R=54,C=2*Math.PI*R;let off=0;
+  const segs=rows.map(r=>{
+    const frac=total>0?r.points/total:0;
+    const len=Math.max(0,frac*C-(rows.length>1?3:0));
+    const el=<circle key={r.name} cx="66" cy="66" r={R} fill="none" stroke={r.color} strokeWidth="24"
+      strokeDasharray={len.toFixed(2)+' '+C.toFixed(2)} strokeDashoffset={(-off).toFixed(2)} transform="rotate(-90 66 66)"/>;
+    off+=frac*C;return el;
+  });
+  return(<div style={{position:'relative',width:132,height:132,flexShrink:0}}>
+    <svg aria-hidden="true" width="132" height="132" viewBox="0 0 132 132" style={{position:'absolute',left:0,top:0}}>
+      {total>0?segs:<circle cx="66" cy="66" r={R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="24"/>}
+    </svg>
+    <div style={{position:'absolute',left:0,top:0,right:0,bottom:0,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:4}}>
+      <RgBig size={38}>{total}</RgBig><RgLbl size={10} ls={2}>Points</RgLbl>
+    </div>
+  </div>);
+}
+function RgFinishBand({title,rows}){
+  const total=rows.reduce((a,r)=>a+r.points,0);
+  const count=rows.reduce((a,r)=>a+r.count,0);
+  const gap=rows.length>5?4:9;
+  return(<div style={{...RG_BAND,padding:'18px 20px',display:'flex',flexDirection:'column',gap:14,minWidth:0}}>
+    <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
+      <RgLbl size={13} ls={3} color={RG_C.gold}>{title}</RgLbl>
+      <RgLbl size={11} ls={2}>{count+(count===1?' finish':' finishes')}</RgLbl>
+    </div>
+    <div style={{display:'flex',alignItems:'center',gap:18}}>
+      <RgDonut rows={rows} total={total}/>
+      <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap}}>
+        {rows.length===0&&<RgLbl size={12} ls={1}>None</RgLbl>}
+        {rows.map(r=>(
+          <div key={r.name} style={{display:'flex',alignItems:'center',gap:8}}>
+            <div style={{width:10,height:10,borderRadius:3,background:r.color,flexShrink:0}}/>
+            <div style={{flexGrow:1,minWidth:0,fontFamily:RG_BC,fontWeight:700,fontSize:14,letterSpacing:1,lineHeight:1}}>{r.name}</div>
+            <div style={{fontFamily:RG_BC,fontWeight:600,fontSize:13,color:RG_C.muted,whiteSpace:'nowrap'}}>
+              {r.values.length===1?r.count+' × '+r.values[0]+' = '+r.points:r.count+' = '+r.points}
             </div>
-          ):(
-            <div style={{
-              fontFamily:"'Space Grotesk',system-ui",
-              fontSize:40,fontWeight:700,color:'#14241f',lineHeight:1,
-            }}>—</div>
-          )}
-          {hasData&&(
-            <div style={{
-              fontFamily:"'IBM Plex Mono',monospace",
-              fontSize:9,letterSpacing:'0.18em',fontWeight:700,
-              color:tierColor,marginTop:5,
-            }}>{tier}</div>
-          )}
-        </div>
-
-        {/* Bar with field-avg tick */}
-        <div style={{padding:'14px 16px 0'}}>
-          <svg width="100%" height={svgH} viewBox={`0 0 ${barW} ${svgH}`}
-            style={{display:'block',overflow:'visible'}}>
-            {/* Track */}
-            <rect x={0} y={1} width={barW} height={barH} rx={barR} fill="var(--rule)"/>
-            {/* Fill */}
-            {hasData&&fillPct>0&&(
-              <rect x={0} y={1} width={barW*fillPct/100} height={barH} rx={barR}
-                fill={card.accentColor}/>
-            )}
-            {/* Field average tick */}
-            {hasField&&(()=>{
-              const tx=barW*fieldFillPct/100;
-              return(
-                <g>
-                  <line x1={tx} y1={-1} x2={tx} y2={barH+tickOverhang+1}
-                    stroke="#14241f" strokeWidth={1.5} strokeDasharray="2 1"/>
-                  <text x={tx} y={barH+tickOverhang+labelGap-1} textAnchor="middle"
-                    style={{fontFamily:'IBM Plex Mono,monospace',fontSize:7.5,
-                      fill:'#14241f',fontWeight:600}}>
-                    {`avg ${card.fieldAvgPct.toFixed(0)}%`}
-                  </text>
-                </g>
-              );
-            })()}
-          </svg>
-        </div>
-
-        {/* Raw counts */}
-        <div style={{padding:'8px 16px 0'}}>
-          {hasData?(
-            <div style={{
-              fontFamily:"'IBM Plex Mono',monospace",
-              fontSize:10,fontWeight:600,letterSpacing:'0.04em',
-              color:'#14241f',
-            }}>
-              <span style={{color:'#14241f',fontWeight:700}}>{card.num}</span>
-              {' / '}
-              <span style={{color:'#14241f',fontWeight:700}}>{card.den}</span>
-              {' '}
-              <span style={{fontSize:8.5,letterSpacing:'0.06em',color:'#14241f'}}>{card.denomLabel}</span>
-            </div>
-          ):(
-            <div style={{
-              fontFamily:"'IBM Plex Mono',monospace",
-              fontSize:9,color:'#14241f',letterSpacing:'0.06em',
-              fontStyle:'italic',
-            }}>{card.zeroMsg}</div>
-          )}
-        </div>
-
-        {/* Divider */}
-        <div style={{margin:'12px 16px 0',borderTop:'1px solid var(--rule-soft)'}}/>
-
-        {/* Description — no forced flex:1, grows with content */}
-        <div style={{padding:'10px 16px 16px'}}>
-          <div style={{
-            fontFamily:"'Barlow',system-ui",
-            fontSize:10.5,lineHeight:1.55,
-            color:'#14241f',
-          }}>{card.description}</div>
-        </div>
+            <div style={{width:36,flexShrink:0,textAlign:'right',fontFamily:RG_BC,fontWeight:800,fontSize:15}}>{total>0?Math.round(r.points/total*100)+'%':'—'}</div>
+          </div>))}
       </div>
-    );
-  }
+    </div>
+  </div>);
+}
+function RgOverviewPage({data,num,total,label}){
+  const s=data.summary||{};
+  const sr=s.setRecord||{wins:0,losses:0};const sets=(sr.wins||0)+(sr.losses||0);
+  const side=k=>(data.sides||[]).find(x=>x.side===k)||null;
+  const sideTile=k=>{const x=side(k);
+    return x&&x.setsPlayed?{v:rg_pctTxt(x.setWinPct),c:rg_rec(x.setsWon,x.setsPlayed-x.setsWon)+' · '+x.setsPlayed+(x.setsPlayed===1?' set':' sets')}:{v:'—',c:'No sets'};};
+  const B=sideTile('B'),X=sideTile('X');
+  const tiles=[
+    {l:'Battle Win %',v:rg_pctTxt(s.overallWinPct),c:(s.totalBattles||0)+' battles'},
+    {l:'PPB',v:rg_signed(s.overallPPB),c:'Net pts ÷ battles',col:rg_signColor(s.overallPPB)},
+    {l:'Points Per Win',v:rg_isNum(s.ppw)?s.ppw.toFixed(2):'—',c:rg_isNum(s.fieldPPW)?'Field avg '+s.fieldPPW.toFixed(2):'Field avg —'},
+    {l:'Set Win %',v:sets?rg_pctTxt(sr.wins/sets*100):'—',c:(sr.wins||0)+' won · '+(sr.losses||0)+' lost'},
+    {l:'B-Side Set Win %',v:B.v,c:B.c},
+    {l:'X-Side Set Win %',v:X.v,c:X.c},
+  ];
+  const fin=data.finishes||[];
+  const scored=rg_finishRows(fin.filter(f=>!f.negative));
+  const allowed=rg_finishRows(fin.filter(f=>f.negative));
+
+  const combos=(data.allComboDeck||data.deck||[]).slice().sort((a,b)=>b.battles-a.battles);
+  const maxB=combos.reduce((a,c)=>Math.max(a,c.battles||0),0)||1;
+  const shown=combos.length>6?combos.slice(0,5):combos;   // room for 6 rows; more than that → 5 rows + a "more" line
+  const more=combos.length-shown.length;
+  const cols='34px minmax(0, 1fr) 150px 70px 70px';
 
   return(
-    <RgPage num={pageNum} total={total||rg_TOTAL_PAGES} label="Pressure Profile">
-      <RgST num={rg_secNum(pageNum,"PP")} title="Pressure Profile" sub="Set · Momentum · Resilience"/>
-      <div style={{
-        fontFamily:"'Barlow',system-ui",
-        fontSize:11,lineHeight:1.5,
-        color:'#14241f',
-        marginBottom:20,
-        maxWidth:580,
-      }}>
-        Three stats that measure how you perform in high-stakes moments of a set — from front-running to closing leads to clawing back from a deficit. Dashed line shows the tournament field average.
-      </div>
-      <div style={{display:'flex',gap:16,alignItems:'flex-start'}}>
-        {cards.map((card,i)=><StatCard key={i} card={card}/>)}
-      </div>
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker="Event Totals" title="Overview"/>
+      <RgAt top={226}><div style={{display:'grid',gridTemplateColumns:'repeat(3, minmax(0, 1fr))',gap:12}}>
+        {tiles.map(t=>(
+          <div key={t.l} style={{...RG_BAND,height:112,boxSizing:'border-box',padding:'16px 18px',display:'flex',flexDirection:'column',justifyContent:'space-between'}}>
+            <RgLbl size={11} ls={3} color={RG_C.gold}>{t.l}</RgLbl>
+            <RgBig size={44} color={t.col||RG_C.text}>{t.v}</RgBig>
+            <RgLbl size={11} ls={2}>{t.c}</RgLbl>
+          </div>))}
+      </div></RgAt>
+
+      <RgAt top={478}><div style={{display:'flex',flexDirection:'column',gap:12}}>
+        <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>How points were won and lost</RgLbl>
+          <RgLbl size={11} ls={2}>Points = finishes × finish value</RgLbl>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:'repeat(2, minmax(0, 1fr))',gap:12}}>
+          <RgFinishBand title="Scored by you" rows={scored}/>
+          <RgFinishBand title="Scored on you" rows={allowed}/>
+        </div>
+      </div></RgAt>
+
+      <RgAt top={730}><div style={{display:'flex',flexDirection:'column',gap:8}}>
+        <div style={{display:'grid',gridTemplateColumns:cols,gap:12}}>
+          <RgLbl size={11} ls={2}>#</RgLbl><RgLbl size={11} ls={3} color={RG_C.gold}>Combos Used</RgLbl><RgLbl size={11} ls={2}>Battles</RgLbl>
+          <RgLbl size={11} ls={2} style={{textAlign:'right'}}>Win %</RgLbl><RgLbl size={11} ls={2} style={{textAlign:'right'}}>PPB</RgLbl>
+        </div>
+        {shown.map((c,i)=>(
+          <div key={c.name} style={{display:'grid',gridTemplateColumns:cols,alignItems:'center',gap:12,height:34,borderTop:i?'1px solid rgba(169,177,214,0.15)':'none'}}>
+            <RgBig size={18} color={i===0?RG_C.gold:RG_C.muted}>{rg_pad2(i+1)}</RgBig>
+            <div style={{fontFamily:RG_BC,fontWeight:700,fontSize:17,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',textTransform:'uppercase'}}>{c.name}</div>
+            <div style={{display:'flex',alignItems:'center',gap:8}}>
+              <div style={{height:8,width:Math.max(4,Math.round((c.battles||0)/maxB*100)),borderRadius:4,background:RG_C.gold}}/>
+              <RgLbl size={13} ls={1} color={RG_C.text}>{c.battles||0}</RgLbl>
+            </div>
+            <div style={{textAlign:'right',fontFamily:RG_BC,fontWeight:800,fontSize:18}}>{rg_pctTxt(c.winPct)}</div>
+            <div style={{textAlign:'right',fontFamily:RG_BC,fontWeight:800,fontSize:18,color:rg_signColor(c.ppb)}}>{rg_signed(c.ppb)}</div>
+          </div>))}
+        {more>0&&<RgLbl size={11} ls={2} style={{paddingTop:4}}>{'+ '+more+' more '+(more===1?'combo':'combos')+' · '+combos.slice(5).reduce((a,c)=>a+(c.battles||0),0)+' battles'}</RgLbl>}
+      </div></RgAt>
     </RgPage>
   );
 }
 
+// ── 03 · THE DECK ───────────────────────────────────────────────────────────
+function RgFinishStack({title,color,rows,oppPrefix}){
+  const pts=rows.reduce((a,r)=>a+r.points,0),cnt=rows.reduce((a,r)=>a+r.count,0);
+  return(<div style={{display:'flex',flexDirection:'column',gap:6}}>
+    <div style={{display:'flex',justifyContent:'space-between'}}>
+      <RgLbl size={11} ls={2} color={color}>{title}</RgLbl>
+      <RgLbl size={10} ls={1}>{cnt+(cnt===1?' finish':' finishes')+' · '+pts+' pts'}</RgLbl>
+    </div>
+    <div style={{height:12,borderRadius:7,overflow:'hidden',display:'flex',background:'rgba(255,255,255,0.10)'}}>
+      {rows.map(r=><div key={r.name} style={{width:(pts>0?r.points/pts*100:0).toFixed(2)+'%',background:r.color}}/>)}
+    </div>
+    <RgLbl size={10} ls={1} style={{whiteSpace:'normal',lineHeight:1.3}}>
+      {rows.length?rows.map((r,i)=><span key={r.name} style={{whiteSpace:'nowrap'}}>{(i?' · ':'')+(oppPrefix&&r.opp?'Opp ':'')+r.short+' '+r.count}</span>):'None'}
+    </RgLbl>
+  </div>);
+}
+function RgSideMini({label,ppb,battles,color}){
+  const has=battles>0&&rg_isNum(ppb);
+  const w=has?Math.min(80,Math.abs(ppb)*80):0;            // scale ±1.00 over 80px each way
+  const left=has&&ppb<0?80-w:80;
+  return(<div style={{display:'flex',alignItems:'center',gap:8}}>
+    <RgLbl size={11} ls={2} style={{width:14}}>{label}</RgLbl>
+    <div style={{width:160,height:10,position:'relative'}}>
+      <div style={{position:'absolute',left:80,top:-3,width:1,height:16,background:'rgba(169,177,214,0.5)'}}/>
+      {has&&w>0&&<div style={{position:'absolute',top:0,height:10,borderRadius:5,left,width:w,background:color}}/>}
+    </div>
+    <RgBig size={16} color={has?rg_signColor(ppb):RG_C.muted}>{has?rg_signed(ppb):'—'}</RgBig>
+  </div>);
+}
+function RgDeckPage({data,num,total,label}){
+  const deck=(data.deck||[]).slice(0,3);
+  const others=(data.allComboDeck||[]).filter(c=>!deck.some(d=>d.name===c.name));
+  const alsoShown=others.slice(0,4);
+  const alsoTxt=alsoShown.map(c=>rg_up(c.name)+' '+c.battles+' btl '+rg_pctTxt(c.winPct)+' '+rg_signed(c.ppb)+' PPB').join(' · ')
+    +(others.length>alsoShown.length?' · +'+(others.length-alsoShown.length)+' more':'');
+  return(
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker="Per-Combo Performance" title="The Deck"/>
+      <RgAt top={222}><div style={{display:'flex',flexDirection:'column',gap:12}}>
+        {deck.map((c,i)=>{
+          const fin=(data.comboFinishes||[]).find(f=>f.name===c.name)||{scored:[],allowed:[]};
+          const sp=(data.comboSidePPB||[]).find(x=>x.name===c.name)||{};
+          const peer=rg_comboPeer(data,c.name);
+          const field=rg_hasField(peer);
+          const tier=field?peer.myTier:null;
+          const gap=field?peer.myGap:null;
+          const fa=field?peer.fieldAvgWinPct:null;
+          const wp=rg_isNum(c.winPct)?Math.max(0,Math.min(100,c.winPct)):0;
+          return(
+            <div key={c.name} style={{...RG_BAND,padding:'16px 20px',display:'flex',flexDirection:'column',gap:10}}>
+              <div style={{display:'flex',alignItems:'baseline',gap:12}}>
+                <RgBig size={22} color={RG_C.gold}>{rg_pad2(i+1)}</RgBig>
+                <RgBig size={24} style={{flexGrow:1,minWidth:0,overflow:'hidden',textOverflow:'ellipsis'}}>{c.name}</RgBig>
+                {tier&&<div style={{width:28,height:28,borderRadius:8,background:RG_C.gold,color:RG_C.bg,display:'flex',alignItems:'center',justifyContent:'center',fontFamily:RG_BC,fontWeight:800,fontSize:18,alignSelf:'center',flexShrink:0}}>{tier}</div>}
+                <RgLbl size={12} ls={2}>{c.battles+(c.battles===1?' battle':' battles')}</RgLbl>
+              </div>
+              <div style={{display:'flex',gap:20,alignItems:'center'}}>
+                <RgBlade combo={c.name} size={130}/>
+                <div style={{width:270,flexShrink:0,display:'flex',flexDirection:'column',gap:12}}>
+                  <div style={{display:'flex',gap:28}}>
+                    <div style={{display:'flex',flexDirection:'column',gap:4}}><RgLbl size={10} ls={2}>Win %</RgLbl><RgBig size={40}>{rg_pctTxt(c.winPct)}</RgBig></div>
+                    <div style={{display:'flex',flexDirection:'column',gap:4}}><RgLbl size={10} ls={2}>PPB</RgLbl><RgBig size={40} color={rg_signColor(c.ppb)}>{rg_signed(c.ppb)}</RgBig></div>
+                  </div>
+                  <div style={{display:'flex',flexDirection:'column',gap:5}}>
+                    <div style={{display:'flex',justifyContent:'space-between'}}>
+                      <RgLbl size={10} ls={2}>{field?'Vs field · '+peer.rankOf+(peer.rankOf===1?' other':' others'):'Vs field · no others'}</RgLbl>
+                      {field&&<RgLbl size={11} ls={1} color={gap<0?RG_C.rose:RG_C.gold}>{rg_signed(gap,1)+'%'}</RgLbl>}
+                    </div>
+                    <div style={{position:'relative',height:10,borderRadius:5,background:'rgba(255,255,255,0.10)'}}>
+                      <div style={{position:'absolute',left:0,top:0,bottom:0,width:wp+'%',borderRadius:5,background:RG_C.gold}}/>
+                      {field&&<div style={{position:'absolute',left:Math.max(0,Math.min(100,fa))+'%',top:-4,width:2,height:18,background:RG_C.text}}/>}
+                    </div>
+                    <RgLbl size={9} ls={1}>{field?'White line = field '+rg_pctTxt(fa):'No other players on this combo'}</RgLbl>
+                  </div>
+                  <div style={{display:'flex',flexDirection:'column',gap:4}}>
+                    <RgLbl size={10} ls={2}>PPB by stadium side</RgLbl>
+                    <RgSideMini label="B" ppb={sp.B&&sp.B.ppb} battles={sp.B?sp.B.battles:0} color={RG_C.blue}/>
+                    <RgSideMini label="X" ppb={sp.X&&sp.X.ppb} battles={sp.X?sp.X.battles:0} color={RG_C.gold}/>
+                  </div>
+                </div>
+                <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap:14}}>
+                  <RgFinishStack title="Scored" color={RG_C.gold} rows={rg_finishRows(fin.scored)}/>
+                  <RgFinishStack title="Allowed" color={RG_C.rose} rows={rg_finishRows(fin.allowed)} oppPrefix/>
+                </div>
+              </div>
+            </div>);
+        })}
+      </div></RgAt>
+      <RgAt top={966}><div style={{display:'flex',flexDirection:'column',gap:6}}>
+        <RgLbl size={10} ls={1}>Tier = win % vs the field on the same combo · S +10%+ · A +3–10% · B ±3% · C −3–10% · D −10%+</RgLbl>
+        {others.length>0&&<RgLbl size={10} ls={1} style={{whiteSpace:'normal',lineHeight:1.3}}>{'Also played: '+alsoTxt}</RgLbl>}
+      </div></RgAt>
+    </RgPage>
+  );
+}
 
-// rg_LOGO constant
-const rg_LOGO="data:image/svg+xml;utf8,%0A%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%3E%0A%20%20%3Cdefs%3E%3CclipPath%20id%3D%22c%22%3E%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2248%22%2F%3E%3C%2FclipPath%3E%3C%2Fdefs%3E%0A%20%20%3Cg%20clip-path%3D%22url(%23c)%22%3E%0A%20%20%20%20%3Crect%20width%3D%22100%22%20height%3D%22100%22%20fill%3D%22%230f6b67%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2242%22%20fill%3D%22none%22%20stroke%3D%22%232ea89d%22%20stroke-width%3D%222%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2232%22%20fill%3D%22none%22%20stroke%3D%22%232ea89d%22%20stroke-width%3D%222%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2222%22%20fill%3D%22none%22%20stroke%3D%22%232ea89d%22%20stroke-width%3D%222%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2211%22%20fill%3D%22%23f6d335%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%2250%22%20y%3D%2255%22%20text-anchor%3D%22middle%22%20font-family%3D%22system-ui%22%20font-size%3D%2210%22%20font-weight%3D%22800%22%20fill%3D%22%230f6b67%22%3ENCBL%3C%2Ftext%3E%0A%20%20%3C%2Fg%3E%0A%20%20%3Ccircle%20cx%3D%2250%22%20cy%3D%2250%22%20r%3D%2248%22%20fill%3D%22none%22%20stroke%3D%22%230f6b67%22%20stroke-width%3D%223%22%2F%3E%0A%3C%2Fsvg%3E";
+// ── 04 · VS THE FIELD ───────────────────────────────────────────────────────
+// Combos shown: the player has 3+ battles on it and at least one other player does too.
+function rg_fieldCombos(data){
+  return (data.peerComparison||[]).filter(p=>{
+    const me=(p.players||[]).find(x=>x.highlight);
+    return rg_hasField(p)&&me&&me.battles>=3;
+  });
+}
+function RgDotStrip({peer}){
+  const W=672;
+  const players=peer.players||[];
+  const me=players.find(x=>x.highlight);
+  const maxB=players.reduce((a,x)=>Math.max(a,x.battles||0),0)||1;
+  const xOf=p=>Math.max(0,Math.min(100,p))/100*W;
+  // Other players: dots within 16px of the last dot on the line move to alternating rows above and below.
+  const dots=players.filter(x=>!x.highlight).map(x=>({...x,x:xOf(x.winPct),r:5+(x.battles||0)/maxB*5})).sort((a,b)=>a.x-b.x);
+  let lastX=-1e9,flip=0;
+  dots.forEach(d=>{if(d.x-lastX<16){d.dy=flip%2===0?-16:16;flip++;}else{d.dy=0;lastX=d.x;flip=0;}});
+  const fx=xOf(peer.fieldAvgWinPct);
+  const mx=xOf(me.winPct);
+  const youLeft=Math.max(-20,Math.min(W-60,mx-40));
+  const fieldLabelLeft=fx>W-90;
+  return(<div style={{position:'relative',height:118,width:W}}>
+    <div style={{position:'absolute',left:0,right:0,top:57,height:2,background:'rgba(169,177,214,0.25)'}}/>
+    <div style={{position:'absolute',left:fx-1,top:22,width:0,height:74,borderLeft:'2px dashed rgba(255,255,255,0.55)'}}/>
+    <div style={fieldLabelLeft?{position:'absolute',right:W-fx+6,top:20}:{position:'absolute',left:fx+6,top:20}}>
+      <RgLbl size={10} ls={1} color={RG_C.text}>{'Field '+rg_pctTxt(peer.fieldAvgWinPct)}</RgLbl>
+    </div>
+    {dots.map((d,i)=><div key={i} title={d.name} style={{position:'absolute',left:d.x-d.r,top:58+d.dy-d.r,width:d.r*2,height:d.r*2,borderRadius:'50%',background:'rgba(201,211,227,0.65)'}}/>)}
+    <div style={{position:'absolute',left:mx-12,top:46,width:24,height:24,borderRadius:'50%',background:RG_C.gold,boxShadow:'0 0 0 4px rgba(242,193,78,0.25), 0 0 20px rgba(242,193,78,0.6)'}}/>
+    <div style={{position:'absolute',left:youLeft,top:0,width:80,textAlign:'center'}}><RgLbl size={12} ls={1} color={RG_C.gold}>{'You '+rg_pctTxt(me.winPct)}</RgLbl></div>
+    {[0,25,50,75,100].map(t=><div key={t} style={{position:'absolute',left:xOf(t)-20,top:102,width:40,textAlign:'center',fontFamily:RG_BC,fontWeight:700,fontSize:11,color:RG_C.muted}}>{t+'%'}</div>)}
+  </div>);
+}
+function RgFieldPage({data,num,total,label}){
+  const list=rg_fieldCombos(data).slice(0,3);
+  return(
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker="Same Combo · Whole Field" title="Vs the Field"/>
+      <RgAt top={222}><div style={{display:'flex',flexDirection:'column',gap:14}}>
+        {list.map(p=>{
+          const players=p.players||[];const me=players.find(x=>x.highlight);
+          const rank=players.filter(x=>!x.highlight&&x.winPct>me.winPct).length+1;
+          const top3=players.slice().sort((a,b)=>b.winPct-a.winPct||b.battles-a.battles).slice(0,3)
+            .map(x=>(x.highlight?'YOU':rg_up(x.name))+' '+rg_pctTxt(x.winPct)).join(' · ');
+          return(
+            <div key={p.comboName} style={{...RG_BAND,padding:'16px 24px',display:'flex',flexDirection:'column',gap:6}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:16}}>
+                <RgBig size={22} style={{minWidth:0,overflow:'hidden',textOverflow:'ellipsis'}}>{p.comboName}</RgBig>
+                <RgLbl size={13} ls={2} color={RG_C.gold}>{'#'+rank+' of '+players.length+' by win %'}</RgLbl>
+              </div>
+              <RgDotStrip peer={p}/>
+              <RgLbl size={11} ls={1}>{'Top 3: '+top3}</RgLbl>
+            </div>);
+        })}
+      </div></RgAt>
+      <RgAt top={222+list.length*198+(list.length-1)*14+16}>
+        <RgLbl size={10} ls={1}>Each dot is one player on the exact same combo (3+ battles) · bigger dot = more battles</RgLbl>
+      </RgAt>
+    </RgPage>
+  );
+}
 
-// Calculate how many pages MatchRecap will use for a given dataset
-function rg_matchRecapPageCount(reportData) {
-  return Math.max(1, Math.ceil((reportData.matchRecap||[]).length / 5));
+// ── 05 · BATTLE DYNAMICS ────────────────────────────────────────────────────
+function RgSlotCell({s}){
+  const base={height:58,borderRadius:10,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:4};
+  if(!s||!s.tot) return <div style={{...base,background:'rgba(255,255,255,0.04)'}}><RgLbl size={14} ls={1}>—</RgLbl></div>;
+  const win=s.winPct;
+  const a=(0.10+Math.abs(win-50)/50*0.45).toFixed(2);
+  const bg=win>=50?'rgba(242,193,78,'+a+')':'rgba(224,112,122,'+a+')';
+  return(<div style={{...base,background:bg}}>
+    <RgBig size={20}>{Math.round(win)+'%'}</RgBig>
+    <RgLbl size={10} ls={1} color={RG_C.text}>{rg_rec(s.w,s.l)+' · '+rg_signed(s.ppb)}</RgLbl>
+  </div>);
+}
+function RgBattlePage({data,num,total,label}){
+  const init=data.shuffleInitial||[],post=data.shufflePost||[];
+  const slotGrid='120px repeat(3, minmax(0, 1fr)) 10px repeat(3, minmax(0, 1fr))';
+  const slotOf=(row,n)=>row&&(row.slots||[]).find(x=>x.slot===n);
+  const sideOf=k=>(data.sides||[]).find(x=>x.side===k)||null;
+
+  const deck=data.deck||[];
+  const pts=(data.pointsDetail||[]).map(p=>({...p,name:rg_up(rg_firstWord((deck[p.combo-1]||{}).name||('Combo '+p.combo)))}));
+  const sumS=pts.reduce((a,p)=>a+(p.scored||0),0),sumA=pts.reduce((a,p)=>a+(p.allowed||0),0);
+  const maxP=pts.reduce((a,p)=>Math.max(a,p.scored||0,p.allowed||0),0)||1;
+
+  const sidePPB=data.comboSidePPB||[];
+  const HALF=200;                                       // ±1.50 over 200px each way
+  const barFor=(ppb)=>{const w=Math.min(HALF,Math.abs(ppb)/1.5*HALF);return ppb<0?{left:HALF-w,width:Math.max(w,2)}:{left:HALF,width:Math.max(w,2)};};
+
+  return(
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker="Slot · Side · Points" title="Battle Dynamics"/>
+
+      <RgAt top={222}><div style={{...RG_BAND,padding:'18px 20px',display:'flex',flexDirection:'column',gap:8}}>
+        <div style={{display:'flex',justifyContent:'space-between'}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>Results by slot</RgLbl>
+          <RgLbl size={10} ls={2}>Gold = winning · red = losing</RgLbl>
+        </div>
+        <div style={{display:'grid',gridTemplateColumns:slotGrid,gap:6}}>
+          <div/><RgLbl size={10} ls={2} color={RG_C.gold} style={{gridColumn:'span 3',textAlign:'center'}}>Initial shuffle</RgLbl>
+          <div/><RgLbl size={10} ls={2} color={RG_C.gold} style={{gridColumn:'span 3',textAlign:'center'}}>Post-shuffle</RgLbl>
+          <div/>{[1,2,3].map(n=><RgLbl key={n} size={10} ls={2} style={{textAlign:'center'}}>{'Slot '+n}</RgLbl>)}
+          <div/>{[4,5,6].map(n=><RgLbl key={n} size={10} ls={2} style={{textAlign:'center'}}>{'Slot '+n}</RgLbl>)}
+        </div>
+        {init.map((row,i)=>{
+          const prow=post.find(r=>r.combo===row.combo)||post[i];
+          return(<div key={i} style={{display:'grid',gridTemplateColumns:slotGrid,gap:6,alignItems:'center'}}>
+            <RgBig size={16} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{row.shortName||rg_bladeShort(row.name)}</RgBig>
+            {[1,2,3].map(n=><RgSlotCell key={n} s={slotOf(row,n)}/>)}
+            <div/>
+            {[4,5,6].map(n=><RgSlotCell key={n} s={slotOf(prow,n)}/>)}
+          </div>);
+        })}
+      </div></RgAt>
+
+      <RgAt top={520}><div style={{display:'grid',gridTemplateColumns:'300px 1fr',gap:12,height:210}}>
+        <div style={{...RG_BAND,padding:'18px 20px',display:'flex',flexDirection:'column',gap:14,height:'100%',boxSizing:'border-box'}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>Stadium side</RgLbl>
+          {[['B','B-Side',RG_C.blue],['X','X-Side',RG_C.gold]].map(([k,l,col])=>{const x=sideOf(k);const has=x&&x.battles>0;
+            return(<div key={k} style={{display:'flex',flexDirection:'column',gap:6}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
+                <RgLbl size={12} ls={2} color={RG_C.text}>{l}</RgLbl><RgBig size={26}>{has?rg_pctTxt(x.battleWinPct):'—'}</RgBig>
+              </div>
+              <div style={{height:12,borderRadius:6,background:'rgba(255,255,255,0.10)'}}>
+                {has&&<div style={{height:12,width:Math.max(0,Math.min(100,x.battleWinPct))+'%',borderRadius:6,background:col}}/>}
+              </div>
+              <RgLbl size={10} ls={2}>{has?x.battles+' battles · '+rg_signed(x.ppb)+' PPB':'No battles'}</RgLbl>
+            </div>);})}
+        </div>
+        <div style={{...RG_BAND,padding:'18px 20px',display:'flex',flexDirection:'column',gap:12,height:'100%',boxSizing:'border-box'}}>
+          <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
+            <RgLbl size={13} ls={4} color={RG_C.gold}>Points by combo</RgLbl>
+            <RgLbl size={12} ls={2} color={rg_signColor(sumS-sumA,0)}>{'Net '+rg_signed(sumS-sumA,0)}</RgLbl>
+          </div>
+          <div style={{display:'grid',gridTemplateColumns:'62px 1fr 1fr 40px',gap:6}}>
+            <div/><RgLbl size={10} ls={1} color={RG_C.rose} style={{textAlign:'right'}}>{'Allowed '+sumA}</RgLbl>
+            <RgLbl size={10} ls={1} color={RG_C.gold}>{'Scored '+sumS}</RgLbl><RgLbl size={10} ls={1} style={{textAlign:'right'}}>Net</RgLbl>
+          </div>
+          {pts.map(p=>(
+            <div key={p.combo} style={{display:'grid',gridTemplateColumns:'62px 1fr 1fr 40px',alignItems:'center',gap:6}}>
+              <RgLbl size={12} ls={1} color={RG_C.text} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{p.name}</RgLbl>
+              <div style={{display:'flex',justifyContent:'flex-end',alignItems:'center',gap:5}}>
+                <RgLbl size={11} ls={0} color={RG_C.rose}>{p.allowed||0}</RgLbl>
+                <div style={{height:12,width:Math.round((p.allowed||0)/maxP*110),borderRadius:'6px 0 0 6px',background:RG_C.rose}}/>
+              </div>
+              <div style={{display:'flex',alignItems:'center',gap:5,borderLeft:'2px solid rgba(255,255,255,0.5)'}}>
+                <div style={{height:12,width:Math.round((p.scored||0)/maxP*110),borderRadius:'0 6px 6px 0',background:RG_C.gold}}/>
+                <RgLbl size={11} ls={0} color={RG_C.gold}>{p.scored||0}</RgLbl>
+              </div>
+              <RgBig size={16} color={rg_signColor(p.net,0)} style={{textAlign:'right'}}>{rg_signed(p.net,0)}</RgBig>
+            </div>))}
+        </div>
+      </div></RgAt>
+
+      <RgAt top={742}><div style={{...RG_BAND,padding:'18px 20px',display:'flex',flexDirection:'column',gap:12}}>
+        <div style={{display:'flex',justifyContent:'space-between'}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>PPB by combo and side</RgLbl>
+          <RgLbl size={10} ls={2}>Center line = breakeven · scale ±1.50</RgLbl>
+        </div>
+        <div style={{position:'relative'}}>
+          <div style={{position:'absolute',left:120+10+20+10+HALF-1,top:-4,bottom:-4,width:2,background:'rgba(255,255,255,0.45)'}}/>
+          <div style={{display:'flex',flexDirection:'column',gap:12}}>
+            {sidePPB.map((c,i)=>(
+              <div key={i} style={{display:'grid',gridTemplateColumns:'120px 1fr',alignItems:'center',gap:10}}>
+                <RgBig size={16} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{c.shortName||rg_bladeShort(c.name)}</RgBig>
+                <div style={{display:'flex',flexDirection:'column',gap:4}}>
+                  {[['B',RG_C.blue],['X',RG_C.gold]].map(([k,col])=>{const v=c[k]||{};const has=v.battles>0&&rg_isNum(v.ppb);
+                    return(<div key={k} style={{display:'grid',gridTemplateColumns:'20px '+(HALF*2)+'px 1fr',alignItems:'center',gap:10}}>
+                      <RgLbl size={11} ls={1}>{k}</RgLbl>
+                      <div style={{position:'relative',height:18}}>
+                        {has&&<div style={{position:'absolute',top:2,height:14,borderRadius:4,...barFor(v.ppb),background:col}}/>}
+                      </div>
+                      <RgLbl size={11} ls={1} color={has?rg_signColor(v.ppb):RG_C.muted}>{has?rg_signed(v.ppb)+' · '+v.battles+' btl':'— · 0 btl'}</RgLbl>
+                    </div>);})}
+                </div>
+              </div>))}
+          </div>
+        </div>
+        <div style={{position:'relative',height:14}}>
+          {[[-1.5,'−1.5'],[-0.75,'−0.75'],[0,'0'],[0.75,'+0.75'],[1.5,'+1.5']].map(([v,t])=>
+            <div key={t} style={{position:'absolute',left:160+HALF+v/1.5*HALF-20,width:40,textAlign:'center',fontFamily:RG_BC,fontWeight:700,fontSize:10,color:RG_C.muted}}>{t}</div>)}
+        </div>
+      </div></RgAt>
+    </RgPage>
+  );
+}
+
+// ── 06 · STYLE PROFILE ──────────────────────────────────────────────────────
+const RG_ARCHETYPES=['Apex Aggressor','Apex Grinder','Time Bomb','Cold-Blooded','Dynamo','The Survivor','Storm Chaser','La Cucaracha','The Strategist','The Wall','The Chameleon','The Specialist'];
+const RG_AXES=[
+  {key:'E', label:'Efficiency',   def:'Points won minus lost per battle, vs the field'},
+  {key:'Ag',label:'Aggression',   def:'How often wins come from Xtreme or Burst finishes'},
+  {key:'Cl',label:'Clutch',       def:'Win rate when behind in a set, vs your baseline'},
+  {key:'Dk',label:'Deck Usage',   def:'How evenly your combos contribute'},
+  {key:'Ad',label:'Adaptability', def:'Consistency across sides and shuffle slots'},
+];
+function RgRadar({scores}){
+  const cx=130,cy=124,R=96;
+  const order=[['E',-90],['Ag',-18],['Dk',54],['Ad',126],['Cl',198]];
+  const pt=(deg,v)=>{const a=deg*Math.PI/180;return (cx+R*v*Math.cos(a)).toFixed(1)+','+(cy+R*v*Math.sin(a)).toFixed(1);};
+  const ring=v=>order.map(([,d])=>pt(d,v)).join(' ');
+  const clamp=v=>Math.max(0,Math.min(100,rg_isNum(v)?v:0))/100;
+  const lbl=[['Efficiency',130,9],['Aggression',243,91],['Deck Usage',200,224],['Adaptability',60,224],['Clutch',17,91]];
+  return(<svg role="img" aria-label="Style radar" width="260" height="250" viewBox="0 0 260 250" style={{overflow:'visible'}}>
+    {[0.25,0.5,0.75,1].map(v=><polygon key={v} points={ring(v)} fill="none" stroke={v===1?'rgba(169,177,214,0.35)':'rgba(169,177,214,0.15)'} strokeWidth="1"/>)}
+    <polygon points={ring(0.5)} fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="1.5" strokeDasharray="4 3"/>
+    <polygon points={order.map(([k,d])=>pt(d,clamp(scores[k]))).join(' ')} fill="rgba(242,193,78,0.25)" stroke={RG_C.gold} strokeWidth="2.5"/>
+    {lbl.map(([t,x,y])=><text key={t} x={x} y={y} textAnchor="middle" fill={RG_C.muted} style={{fontFamily:RG_BC,fontWeight:700,fontSize:11,letterSpacing:1}}>{t.toUpperCase()}</text>)}
+  </svg>);
+}
+function RgStylePage({data,num,total,label}){
+  const pr=data.profile||{};const sc=pr.scores||{};
+  const hl=new Set(pr.highlightAxes||[]);
+  const arch=rg_up(pr.archetype||'—');
+  const archSize=rg_fitSize(arch,40,24,280);
+  const tagSize=rg_fitLabel(pr.tagline,[11,10,9],1,280); // one line keeps the band 112px tall; wraps only as a last resort
+  const meName=String(data.player&&data.player.name||'').toLowerCase();
+  const all=pr.allScores||[];
+  const me=all.find(s=>String(s.name).toLowerCase()===meName);
+  const others=all.filter(s=>String(s.name).toLowerCase()!==meName);
+  const mapXY=s=>({x:Math.max(0,Math.min(100,s.Ag||0))/100*220,y:(100-Math.max(0,Math.min(100,s.E||0)))/100*220});
+  const mePos=me?mapXY(me):null;
+  return(
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker="Style Fingerprint" title="Style Profile"/>
+      <RgAt top={222}><div style={{...RG_BAND_STRONG,padding:'20px 24px',display:'flex',alignItems:'center',gap:24}}>
+        <div style={{display:'flex',flexDirection:'column',gap:6,width:280,flexShrink:0}}>
+          <RgLbl size={12} ls={4} color={RG_C.gold}>Archetype</RgLbl>
+          <RgBig size={archSize}>{arch}</RgBig>
+          <RgLbl size={tagSize||9} ls={1} style={tagSize?null:{whiteSpace:'normal',lineHeight:1.2}}>{pr.tagline||''}</RgLbl>
+        </div>
+        <RgBody size={13} color={RG_C.text}>{pr.description||''}</RgBody>
+      </div></RgAt>
+
+      <RgAt top={346}><div style={{...RG_BAND,padding:'18px 22px',display:'flex',gap:20}}>
+        <div style={{width:360,flexShrink:0,display:'flex',flexDirection:'column',gap:6}}>
+          <div style={{display:'flex',justifyContent:'space-between'}}>
+            <RgLbl size={13} ls={4} color={RG_C.gold}>Axis scores</RgLbl>
+            <RgLbl size={10} ls={1}>Percentile · line = field avg</RgLbl>
+          </div>
+          {RG_AXES.map(a=>{const on=hl.has(a.label);const v=rg_isNum(sc[a.key])?Math.round(sc[a.key]):null;
+            return(<div key={a.key} style={{display:'flex',flexDirection:'column',gap:4}}>
+              <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
+                <RgLbl size={12} ls={2} color={on?RG_C.gold:RG_C.text}>{a.label+(on?' ★':'')}</RgLbl>
+                <RgBig size={20} color={on?RG_C.gold:RG_C.text}>{v==null?'—':v}</RgBig>
+              </div>
+              <div style={{position:'relative',height:10,borderRadius:5,background:'rgba(255,255,255,0.10)'}}>
+                <div style={{height:10,width:Math.max(0,Math.min(100,v||0))+'%',borderRadius:5,background:on?RG_C.gold:RG_C.silver}}/>
+                <div style={{position:'absolute',left:'50%',top:-3,width:2,height:16,background:'rgba(255,255,255,0.6)'}}/>
+              </div>
+              <RgBody size={10}>{a.def}</RgBody>
+            </div>);})}
+        </div>
+        <div style={{flexGrow:1,display:'flex',flexDirection:'column',alignItems:'center',gap:6}}>
+          <RgRadar scores={sc}/>
+          <RgLbl size={10} ls={2}>Dashed = field average</RgLbl>
+        </div>
+      </div></RgAt>
+
+      <RgAt top={708}><div style={{...RG_BAND,padding:'16px 22px',display:'flex',gap:24}}>
+        <div style={{display:'flex',flexDirection:'column',gap:8,flexShrink:0}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>Field style map</RgLbl>
+          <div style={{position:'relative',width:220,height:220,borderRadius:10,boxShadow:'inset 0 0 0 1px rgba(169,177,214,0.25)'}}>
+            <div style={{position:'absolute',left:110,top:0,bottom:0,borderLeft:'1px dashed rgba(169,177,214,0.35)'}}/>
+            <div style={{position:'absolute',top:110,left:0,right:0,borderTop:'1px dashed rgba(169,177,214,0.35)'}}/>
+            <div style={{position:'absolute',left:110,top:0,width:110,height:110,background:'rgba(242,193,78,0.06)',borderRadius:'0 10px 0 0'}}/>
+            <div style={{position:'absolute',left:8,top:8}}><RgLbl size={10} ls={2}>Grinder</RgLbl></div>
+            <div style={{position:'absolute',right:8,top:8}}><RgLbl size={10} ls={2}>Apex</RgLbl></div>
+            <div style={{position:'absolute',left:8,bottom:8}}><RgLbl size={10} ls={2}>Survivor</RgLbl></div>
+            <div style={{position:'absolute',right:8,bottom:8}}><RgLbl size={10} ls={2}>Aggressor</RgLbl></div>
+            {others.map((s,i)=>{const p=mapXY(s);return <div key={i} title={s.name} style={{position:'absolute',left:p.x-4,top:p.y-4,width:8,height:8,borderRadius:'50%',background:'rgba(201,211,227,0.6)'}}/>;})}
+            {mePos&&<div style={{position:'absolute',left:mePos.x-9,top:mePos.y-9,width:18,height:18,borderRadius:'50%',background:RG_C.gold,boxShadow:'0 0 0 4px rgba(242,193,78,0.25), 0 0 16px rgba(242,193,78,0.6)'}}/>}
+            {mePos&&<div style={mePos.x>180?{position:'absolute',right:220-mePos.x+12,top:mePos.y-8}:{position:'absolute',left:mePos.x+12,top:mePos.y-8}}><RgLbl size={12} ls={1} color={RG_C.gold}>You</RgLbl></div>}
+          </div>
+          <div style={{display:'flex',justifyContent:'space-between',width:220}}>
+            <RgLbl size={9} ls={1}>← Low aggression</RgLbl><RgLbl size={9} ls={1}>High →</RgLbl>
+          </div>
+        </div>
+        <div style={{flexGrow:1,display:'flex',flexDirection:'column',gap:10}}>
+          <RgLbl size={13} ls={4} color={RG_C.gold}>All archetypes</RgLbl>
+          <div style={{display:'grid',gridTemplateColumns:'repeat(2, minmax(0, 1fr))',gap:6}}>
+            {RG_ARCHETYPES.map(a=>{const on=a===pr.archetype;
+              return <div key={a} style={{padding:'7px 8px',borderRadius:8,background:on?RG_C.gold:'rgba(255,255,255,0.05)',color:on?RG_C.bg:RG_C.muted,fontFamily:RG_BC,fontWeight:700,fontSize:12,letterSpacing:0.5,whiteSpace:'nowrap',textAlign:'center',textTransform:'uppercase'}}>{a}</div>;})}
+          </div>
+          <RgBody size={11}>Up = more efficient (PPB vs field). Right = more aggressive. Each dot is one player at this event.</RgBody>
+        </div>
+      </div></RgAt>
+    </RgPage>
+  );
+}
+
+// ── 07 · PRESSURE ───────────────────────────────────────────────────────────
+// Rating vs the field average (or on its own when there is no field number).
+function rg_pressureRating(pct,field){
+  if(!rg_isNum(pct)) return null;
+  if(rg_isNum(field)){
+    const g=pct-field;
+    if(g>=20) return {t:'Elite',bg:RG_C.gold};
+    if(g>=8)  return {t:'Above Avg',bg:RG_C.silver};
+    if(g>=-8) return {t:'Near Avg',bg:RG_C.muted};
+    if(g>=-20)return {t:'Below Avg',bg:RG_C.rose};
+    return {t:'Well Below',bg:RG_C.rose};
+  }
+  if(pct>=80) return {t:'Elite',bg:RG_C.gold};
+  if(pct>=65) return {t:'Strong',bg:RG_C.silver};
+  if(pct>=50) return {t:'Solid',bg:RG_C.muted};
+  if(pct>=35) return {t:'Developing',bg:RG_C.rose};
+  return {t:'Needs Work',bg:RG_C.rose};
+}
+function RgPressurePage({data,num,total,label}){
+  const sd=data.setDynamics||{};const fa=sd.fieldAvg||{};
+  const cards=[
+    {kind:'Front-runner',name:'Shut-out rate',pct:sd.shutOutRate,n:sd.shutOutWins,d:sd.shutOutTotal,unit:'sets won',field:fa.avgShutOut,
+     desc:"Sets won while never trailing: your opponent's score never once passed yours, start to finish."},
+    {kind:'Closer',name:'First-blood conversion',pct:sd.leadConvRate,n:sd.closedOut,d:sd.closeoutTotal,unit:'sets where you won battle 1',field:fa.avgLeadConv,
+     desc:'After winning the first battle of a set, how often you went on to win that set.'},
+    {kind:'Comeback',name:'Comeback rate',pct:sd.comebackRate,n:sd.comebackWins,d:sd.comebackTotal,unit:'sets where the opponent led by 2+',field:fa.avgComeback,
+     desc:'Sets where your opponent built a lead of 2 or more points that you still won.'},
+  ];
+  return(
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker="Set · Momentum · Resilience" title="Pressure Profile"/>
+      <RgAt top={222}><RgBody size={13}>How you played in the high-stakes moments of a set. The white line on each bar is the field average at this event.</RgBody></RgAt>
+      <RgAt top={270}><div style={{display:'flex',flexDirection:'column',gap:14}}>
+        {cards.map(c=>{
+          const has=c.d>0&&rg_isNum(c.pct);
+          const pct=has?Math.round(c.pct):null;
+          const hasField=rg_isNum(c.field);
+          const above=has&&hasField&&c.pct>c.field;
+          const rating=has?rg_pressureRating(c.pct,hasField?c.field:null):null;
+          return(
+            <div key={c.kind} style={{...RG_BAND,height:220,boxSizing:'border-box',padding:'22px 24px',display:'flex',alignItems:'center',gap:22}}>
+              <div style={{width:200,flexShrink:0,display:'flex',flexDirection:'column',gap:8}}>
+                <RgLbl size={12} ls={4} color={RG_C.gold}>{c.kind}</RgLbl>
+                <RgBig size={24} style={{whiteSpace:'normal',lineHeight:1}}>{c.name}</RgBig>
+                {rating&&<div style={{alignSelf:'flex-start',padding:'5px 10px',borderRadius:8,background:rating.bg,color:RG_C.bg,fontFamily:RG_BC,fontWeight:800,fontSize:13,letterSpacing:2,textTransform:'uppercase'}}>{rating.t}</div>}
+              </div>
+              <div style={{width:170,flexShrink:0}}>
+                <RgBig size={pct===100?76:84} color={has?(above?RG_C.gold:RG_C.text):RG_C.muted}>{has?pct+'%':'—'}</RgBig>
+              </div>
+              <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap:10}}>
+                <div style={{position:'relative',height:16,borderRadius:8,background:'rgba(255,255,255,0.10)'}}>
+                  {has&&<div style={{height:16,width:Math.max(0,Math.min(100,c.pct))+'%',borderRadius:8,background:above?RG_C.gold:RG_C.silver}}/>}
+                  {hasField&&<div style={{position:'absolute',left:Math.max(0,Math.min(100,c.field))+'%',top:-5,width:2,height:26,background:RG_C.text}}/>}
+                </div>
+                <div style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',columnGap:12,rowGap:4}}>
+                  <RgLbl size={11} ls={1} color={RG_C.text}>{has?(c.n||0)+' / '+c.d+' '+c.unit:'No '+c.unit}</RgLbl>
+                  <RgLbl size={11} ls={1}>{hasField?'Field avg '+Math.round(c.field)+'%':'Field avg —'}</RgLbl>
+                </div>
+                <RgBody size={12}>{c.desc}</RgBody>
+              </div>
+            </div>);
+        })}
+      </div></RgAt>
+    </RgPage>
+  );
+}
+
+// ── 08 · MATCH RECAP ────────────────────────────────────────────────────────
+// Cards are shown from the player's side: the stored per-combo W-L and PPB are the
+// opponent combo's, so they are flipped here (W-L swapped, PPB negated).
+// Byes get no card; the summary card fills the empty Swiss slot (or the empty top cut slot).
+const RG_RECAP_CARD_H=182,RG_RECAP_GAP=10,RG_RECAP_DIVIDER=35,RG_RECAP_SPACE=800;
+function rg_recapLayout(data){
+  const rec=data.matchRecap||[];
+  const run=rg_runItems(data);
+  const nSw=((data.matchResultStrip||{}).swiss||[]).length;
+  const swiss=[],cut=[];let byes=0;
+  rec.forEach((m,i)=>{
+    if(m.bye){byes++;return;}
+    const it=run[i]||{stage:i<nSw?'Swiss':'Top Cut',round:i<nSw?i+1:i-nSw+1};
+    (it.stage==='Swiss'?swiss:cut).push({m,stage:it.stage,round:it.round});
+  });
+  if(swiss.length%2===1) swiss.push({summary:true});
+  else if(cut.length%2===1) cut.push({summary:true});
+  const rows=[];
+  for(let i=0;i<swiss.length;i+=2) rows.push({cards:swiss.slice(i,i+2),divider:false});
+  for(let i=0;i<cut.length;i+=2) rows.push({cards:cut.slice(i,i+2),divider:i===0});
+  const pages=[[]];let h=0;
+  rows.forEach(r=>{
+    let need=(pages[pages.length-1].length?(r.divider?0:RG_RECAP_GAP):0)+(r.divider?RG_RECAP_DIVIDER:0)+RG_RECAP_CARD_H;
+    if(h+need>RG_RECAP_SPACE&&pages[pages.length-1].length){pages.push([]);h=0;need=(r.divider?RG_RECAP_DIVIDER:0)+RG_RECAP_CARD_H;}
+    pages[pages.length-1].push(r);h+=need;
+  });
+  const sw=rg_stageRecord(run,'Swiss'),tc=rg_stageRecord(run,'Top Cut');
+  const net=rec.reduce((a,m)=>a+(m.bye?0:(m.net||0)),0);
+  return {pages,byes,sw,tc,net};
+}
+function RgRecapCard({card,layout,data}){
+  const base={boxSizing:'border-box',height:RG_RECAP_CARD_H};
+  if(card.summary){
+    const s=data.summary||{};
+    return(<div style={{...RG_BAND_STRONG,...base,padding:16,display:'flex',flexDirection:'column',justifyContent:'center',gap:8}}>
+      <RgLbl size={12} ls={4} color={RG_C.gold}>Summary</RgLbl>
+      <RgBig size={30}>{'Swiss '+rg_rec(layout.sw.w,layout.sw.l)}</RgBig>
+      {layout.tc.n>0&&<RgBig size={30} color={RG_C.gold}>{'Top Cut '+rg_rec(layout.tc.w,layout.tc.l)}</RgBig>}
+      <RgLbl size={11} ls={1}>{(s.totalBattles||0)+' battles · net '+rg_signed(layout.net,0)+' · '+rg_signed(s.overallPPB)+' PPB'+(layout.byes?' · incl. '+layout.byes+(layout.byes===1?' bye':' byes'):'')}</RgLbl>
+      <RgBody size={10}>“You” and “PPB” are from your side: your record and points per battle against each opponent combo.</RgBody>
+    </div>);
+  }
+  const m=card.m;const win=String(m.result).toUpperCase()==='WIN';const col=win?RG_C.gold:RG_C.rose;
+  const combos=(m.topCombos||[]).slice(0,3);
+  const cols='minmax(0, 1fr) 40px 52px';
+  return(<div style={{...(win?RG_BAND:RG_BAND_LOSS),...base,padding:'12px 16px',display:'flex',flexDirection:'column',gap:5}}>
+    <div style={{display:'flex',alignItems:'center',gap:10}}>
+      <div style={{padding:'4px 8px',borderRadius:6,background:col,color:RG_C.bg,fontFamily:RG_BC,fontWeight:800,fontSize:12,letterSpacing:2}}>{win?'WIN':'LOSS'}</div>
+      <RgLbl size={11} ls={2}>{card.stage+' '+card.round}</RgLbl>
+      <div style={{flexGrow:1}}/>
+      <RgBig size={22} color={col}>{rg_rec(m.setW,m.setL)}</RgBig>
+    </div>
+    <RgBig size={22} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{'vs '+(m.opponent||'')}</RgBig>
+    <RgLbl size={11} ls={1}>{(m.battles||0)+' battles · net '+rg_signed(m.net,0)+' · '+rg_signed(m.mPPB)+' PPB'}</RgLbl>
+    <div style={{display:'grid',gridTemplateColumns:cols,gap:8,marginTop:2}}>
+      <RgLbl size={9} ls={2}>Their combo</RgLbl><RgLbl size={9} ls={2} style={{textAlign:'right'}}>You</RgLbl><RgLbl size={9} ls={2} style={{textAlign:'right'}}>PPB</RgLbl>
+    </div>
+    {combos.map((c,i)=>{const myPPB=rg_isNum(c.matchPPB)?-c.matchPPB:null;
+      return(<div key={i} style={{display:'grid',gridTemplateColumns:cols,gap:8,alignItems:'center',height:20}}>
+        <div style={{fontFamily:RG_BC,fontWeight:700,fontSize:14,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',textTransform:'uppercase'}}>{c.combo||c.shortName}</div>
+        <div style={{textAlign:'right',fontFamily:RG_BC,fontWeight:700,fontSize:14}}>{rg_rec(c.l,c.w)}</div>
+        <div style={{textAlign:'right',fontFamily:RG_BC,fontWeight:800,fontSize:14,color:rg_signColor(myPPB)}}>{rg_signed(myPPB)}</div>
+      </div>);})}
+  </div>);
+}
+function RgRecapPage({data,num,total,label,layout,part}){
+  const rows=layout.pages[part]||[];
+  const groups=[];
+  rows.forEach(r=>{
+    if(r.divider||!groups.length) groups.push({divider:r.divider,rows:[r]});
+    else groups[groups.length-1].rows.push(r);
+  });
+  const empty=!layout.pages.some(p=>p.length);
+  return(
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker={part>0?'Every Match · Continued':'Every Match'} title="Match Recap"/>
+      <RgAt top={212}>
+        {empty&&<RgLbl size={13} ls={2}>No matches recorded</RgLbl>}
+        {groups.map((g,gi)=>(
+          <div key={gi}>
+            {g.divider&&<div style={{display:'flex',alignItems:'center',gap:12,margin:gi?'12px 0 10px':'0 0 10px'}}>
+              <div style={{flexGrow:1,height:1,background:'rgba(242,193,78,0.5)'}}/>
+              <RgLbl size={12} ls={4} color={RG_C.gold}>Top Cut</RgLbl>
+              <div style={{flexGrow:1,height:1,background:'rgba(242,193,78,0.5)'}}/>
+            </div>}
+            <div style={{display:'grid',gridTemplateColumns:'repeat(2, minmax(0, 1fr))',gap:RG_RECAP_GAP}}>
+              {g.rows.flatMap(r=>r.cards).map((c,ci)=><RgRecapCard key={ci} card={c} layout={layout} data={data}/>)}
+            </div>
+          </div>))}
+      </RgAt>
+    </RgPage>
+  );
+}
+
+// ── Page assembly ───────────────────────────────────────────────────────────
+// Pages that have nothing to show are left out, and the NN / TOTAL counter only counts pages that are there.
+function rg_reportPages(d){
+  const pages=[
+    {C:RgCardPage,label:'Player Card'},
+    {C:RgOverviewPage,label:'Overview'},
+    {C:RgDeckPage,label:'The Deck'},
+  ];
+  if(rg_fieldCombos(d).length) pages.push({C:RgFieldPage,label:'Peer Comparison'});
+  pages.push({C:RgBattlePage,label:'Battle Dynamics'});
+  if(d.profile) pages.push({C:RgStylePage,label:'Style Profile'});
+  pages.push({C:RgPressurePage,label:'Pressure'});
+  const layout=rg_recapLayout(d);
+  layout.pages.forEach((p,i)=>pages.push({C:RgRecapPage,label:'Match Recap',props:{layout,part:i}}));
+  return pages;
 }
 
 function rg_buildReportFragment(reportData, accent, key) {
-  const recapCount = rg_matchRecapPageCount(reportData);
-  const hasPeers = reportData.peerComparison && reportData.peerComparison.length > 0;
-  const hasProfile = reportData.profile != null;
-  // Page order: Cover, Overview, Combos, Combo Finishes (if any), Peer (if any), Profile (if any),
-  // Battle Dynamics, Pressure Profile, Match Recap (1+ pages). Every page gets its real number and the real total;
-  // each section's §NN is the page it starts on.
-  const hasComboFinishes = reportData.comboFinishes && reportData.comboFinishes.length > 0;
-  let p = 3;
-  const comboFinishPageNum = hasComboFinishes ? ++p : null;
-  const peerPageNum = hasPeers ? ++p : null;
-  const profilePageNum = hasProfile ? ++p : null;
-  p++; // battle dynamics
-  const battlePageNum = p;
-  const pressurePageNum = ++p;
-  const recapStartNum = ++p;
-  p += recapCount - 1;
-  const total = p;
-
-  const children = [
-    React.createElement(RgCoverPage,          {data:reportData, accent, logoSrc:rg_LOGO, total}),
-    React.createElement(RgOverviewPage,       {data:reportData, accent, total}),
-    React.createElement(RgComboPage,          {data:reportData, accent, total}),
-  ];
-  if (hasComboFinishes) children.push(React.createElement(RgComboFinishPage, {data:reportData, accent, pageNum:comboFinishPageNum, total}));
-  if (hasPeers) children.push(React.createElement(rg_PeerComparisonPage, {data:reportData, accent, pageNum:peerPageNum, total}));
-  if (hasProfile) children.push(React.createElement(RgPlayerProfilePage, {data:reportData, accent, pageNum:profilePageNum, total}));
-  children.push(React.createElement(RgBattleDynamicsPage, {data:reportData, accent, pageNum:battlePageNum, total}));
-  children.push(React.createElement(RgPressureProfilePage, {data:reportData, accent, pageNum:pressurePageNum, total}));
-  children.push(React.createElement(RgMatchRecapPages,    {data:reportData, accent, startPageNum:recapStartNum, total}));
-
+  const pages = rg_reportPages(reportData);
+  const total = pages.length;
+  const children = pages.map((p, i) => React.createElement(p.C, Object.assign({key:i, data:reportData, num:i+1, total, label:p.label}, p.props || {})));
   if (key !== undefined) {
     return React.createElement('div', {key, style:{breakBefore:key>0?'page':'auto',pageBreakBefore:key>0?'always':'auto'}}, ...children);
   }
   return React.createElement(React.Fragment, null, ...children);
 }
 
+// Renders straight away, then again once the fonts and blade pictures are in (names are sized
+// with the real font, and pictures are embedded so they print and export).
+// window.rg_reportAssetsReady resolves after that second render; printing and the HTML export wait for it.
+let rg_renderToken = 0;
+window.rg_reportAssetsReady = Promise.resolve();
+function rg_renderWithAssets(root, makeTree, datas) {
+  const token = ++rg_renderToken;
+  root.render(makeTree());
+  const names = [];
+  datas.forEach(d => rg_reportCombos(d).forEach(n => { if (names.indexOf(n) < 0) names.push(n); }));
+  const fontsReady = (document.fonts && document.fonts.ready) ? document.fonts.ready.catch(() => {}) : Promise.resolve();
+  window.rg_reportAssetsReady = Promise.all([fontsReady, rg_loadBladeImages(names).catch(() => {})])
+    .then(() => { if (token === rg_renderToken) root.render(makeTree()); });
+}
+
 window.renderReportInto = function(root, reportData) {
   const accent = "#f6d335";
-  root.render(rg_buildReportFragment(reportData, accent));
+  rg_renderWithAssets(root, () => rg_buildReportFragment(reportData, accent), [reportData]);
 };
 
 window.renderAllReports = function(root, dataArray) {
   const accent = "#f6d335";
-  const frags = dataArray.map((reportData, idx) => rg_buildReportFragment(reportData, accent, idx));
-  root.render(React.createElement(React.Fragment, null, ...frags));
+  rg_renderWithAssets(root, () => React.createElement(React.Fragment, null, ...dataArray.map((reportData, idx) => rg_buildReportFragment(reportData, accent, idx))), dataArray);
 };
 
 </script>
