@@ -8971,6 +8971,28 @@ function rg_computeStats(allRows, tournament, player, placements, swissRounds) {
     return{yourCombo:m.yourCombo,yourComboName:m.yourComboName,oppCombo:m.oppCombo,times,w:m.w,l:m.l,winPct:rg_round1(m.w/times*100),ppb:rg_round2((m.ptsS-m.ptsA)/times),net:m.ptsS-m.ptsA};
   }).sort((a,b)=>b.times-a.times);
 
+  // Counter list: every opponent combo faced, from the player's side, worst matchup first.
+  // Verdict: PPB <= -0.50 beats you, >= +0.50 you win, otherwise close.
+  const counterMap={};
+  battleRows.forEach(r=>{
+    const myCombo=isP1(r)?r.P1Combo:r.P2Combo;const oppCombo=isP1(r)?r.P2Combo:r.P1Combo;
+    if(!oppCombo) return;
+    const oppName=String(isP1(r)?(r.P2||''):(r.P1||'')).trim();
+    if(!counterMap[oppCombo]) counterMap[oppCombo]={oppCombo,w:0,l:0,ptsS:0,ptsA:0,players:[],mine:{}};
+    const c=counterMap[oppCombo];const won=iWon(r);const pts=rg_finishPtsR(r);
+    if(won){c.w++;c.ptsS+=pts;}else{c.l++;c.ptsA+=pts;}
+    if(oppName&&c.players.indexOf(oppName)<0) c.players.push(oppName);
+    if(myCombo){if(!c.mine[myCombo]) c.mine[myCombo]={w:0,l:0};if(won)c.mine[myCombo].w++;else c.mine[myCombo].l++;}
+  });
+  const counterList=Object.values(counterMap).map(c=>{
+    const battles=c.w+c.l;const ppb=battles?rg_round2((c.ptsS-c.ptsA)/battles):0;
+    const mine=Object.entries(c.mine).map(([name,v])=>({name,w:v.w,l:v.l,times:v.w+v.l}));
+    const vsMine=mine.filter(m=>m.times>=2).sort((a,b)=>b.times-a.times||b.l-a.l)[0]||null;   // your combo you met it with most (2+)
+    const weakSpot=mine.filter(m=>m.l>0).sort((a,b)=>b.l-a.l||b.times-a.times)[0]||null;      // your combo it beat most
+    const verdict=ppb<=-0.5?'beats':ppb>=0.5?'win':'close';
+    return{oppCombo:c.oppCombo,players:c.players,battles,w:c.w,l:c.l,ppb,verdict,small:battles<=2,vsMine,weakSpot};
+  }).sort((a,b)=>a.ppb-b.ppb||b.battles-a.battles||b.l-a.l);
+
   // Points detail per combo
   let totalS=0,totalA=0;
   deckCombos.forEach(c=>{const cs=comboStats[c]||{ptsS:0,ptsA:0};totalS+=cs.ptsS;totalA+=cs.ptsA;});
@@ -9152,7 +9174,7 @@ function rg_computeStats(allRows, tournament, player, placements, swissRounds) {
     player:{name:player,handle:''},
     event:{name:tournament,date:eventDate||tournament,format:'3v3 \u00b7 First-to-4 \u00b7 Best-of-3',location:'NorCal'},
     summary:{swissRecord:{wins:matchW,losses:matchL},setRecord:{wins:setW,losses:setL},placement:placements[playerLower]||'\u2014',overallWinPct,overallPPB,totalBattles,totalSets,ppw,fieldPPW},
-    deck,allComboDeck,finishes,comboFinishes,recurringMatchups,shuffleInitial,shufflePost,sides,pointsDetail,peerComparison,
+    deck,allComboDeck,finishes,comboFinishes,recurringMatchups,counterList,shuffleInitial,shufflePost,sides,pointsDetail,peerComparison,
     comboSidePPB,
     setDynamics:{closeoutRate,leadConvRate,comebackRate,closedOut,closeoutTotal,comebackWins,comebackTotal,shutOutRate,shutOutWins,shutOutTotal},
     quarters,matchRecap,highlights,highlight,matchResultStrip,
@@ -9515,6 +9537,10 @@ const RG_INTER="Inter, sans-serif";
 const RG_BAND={background:'rgba(242,193,78,0.08)',boxShadow:'inset 0 0 0 1px rgba(242,193,78,0.22)',borderRadius:16};
 const RG_BAND_STRONG={background:'rgba(242,193,78,0.16)',boxShadow:'inset 0 0 0 1px rgba(242,193,78,0.45)',borderRadius:16};
 const RG_BAND_LOSS={background:'rgba(224,112,122,0.08)',boxShadow:'inset 0 0 0 1px rgba(224,112,122,0.22)',borderRadius:16};
+const RG_BAND_LOSS_STRONG={background:'rgba(224,112,122,0.16)',boxShadow:'inset 0 0 0 1px rgba(224,112,122,0.45)',borderRadius:16};
+const RG_BAND_WIN={background:'rgba(76,195,138,0.08)',boxShadow:'inset 0 0 0 1px rgba(76,195,138,0.22)',borderRadius:16};
+const RG_BAND_WIN_STRONG={background:'rgba(76,195,138,0.16)',boxShadow:'inset 0 0 0 1px rgba(76,195,138,0.45)',borderRadius:16};
+const RG_BAND_NEUTRAL={background:'rgba(169,177,214,0.08)',boxShadow:'inset 0 0 0 1px rgba(169,177,214,0.22)',borderRadius:16};
 // The real NCBL logo (136px WebP), embedded so it also shows in downloaded and printed reports.
 const rg_LOGO_SRC='data:image/webp;base64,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';
 
@@ -9837,9 +9863,9 @@ function RgCardPage({data,num,total,label}){
                 <div style={{height:14}}/>
                 <RgLbl size={10} ls={2}>Win</RgLbl>
               </div>);
-            const win=m.result==='win';const col=win?RG_C.gold:RG_C.rose;
+            const win=m.result==='win';const col=win?RG_C.green:RG_C.rose;
             return(
-              <div key={i} style={{...tile,...(win?RG_BAND:RG_BAND_LOSS)}}>
+              <div key={i} style={{...tile,...(win?RG_BAND_WIN:RG_BAND_LOSS)}}>
                 <RgLbl size={10} ls={2}>{roundTxt}</RgLbl>
                 <RgBig size={wrap?28:34} color={col}>{rg_rec(m.w,m.l)}</RgBig>
                 <div style={{fontFamily:RG_BC,fontWeight:700,fontSize:14,lineHeight:1,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis',textTransform:'uppercase'}}>{m.opponent}</div>
@@ -10048,10 +10074,10 @@ function RgDeckPage({data,num,total,label}){
                   <div style={{display:'flex',flexDirection:'column',gap:5}}>
                     <div style={{display:'flex',justifyContent:'space-between'}}>
                       <RgLbl size={10} ls={2}>{field?'Vs field · '+peer.rankOf+(peer.rankOf===1?' other':' others'):'Vs field · no others'}</RgLbl>
-                      {field&&<RgLbl size={11} ls={1} color={gap<0?RG_C.rose:RG_C.gold}>{rg_signed(gap,1)+'%'}</RgLbl>}
+                      {field&&<RgLbl size={11} ls={1} color={gap<0?RG_C.rose:RG_C.green}>{rg_signed(gap,1)+'%'}</RgLbl>}
                     </div>
                     <div style={{position:'relative',height:10,borderRadius:5,background:'rgba(255,255,255,0.10)'}}>
-                      <div style={{position:'absolute',left:0,top:0,bottom:0,width:wp+'%',borderRadius:5,background:RG_C.gold}}/>
+                      <div style={{position:'absolute',left:0,top:0,bottom:0,width:wp+'%',borderRadius:5,background:field&&gap<0?RG_C.rose:RG_C.green}}/>
                       {field&&<div style={{position:'absolute',left:Math.max(0,Math.min(100,fa))+'%',top:-4,width:2,height:18,background:RG_C.text}}/>}
                     </div>
                     <RgLbl size={9} ls={1}>{field?'White line = field '+rg_pctTxt(fa):'No other players on this combo'}</RgLbl>
@@ -10148,13 +10174,120 @@ function RgFieldPage({data,num,total,label}){
   );
 }
 
+// ── 05 · COUNTER LIST ───────────────────────────────────────────────────────
+// Every opponent combo the player faced, from the player's side, worst matchup first,
+// grouped Beats you / Close / You win (data.counterList; verdict set by PPB +-0.50).
+// Fit: up to 14 rows at full size, 15-17 compact, 18+ continue on "Counter List · Continued" pages (21 rows each).
+const RG_CL_FIRST=14,RG_CL_FIRST_C=17,RG_CL_CONT=21;
+const RG_CL_COLS='176px 104px 30px 44px 112px 50px minmax(0, 1fr)';
+const RG_CL_GROUPS=[
+  {key:'beats',title:'Beats you',band:RG_BAND_LOSS,col:RG_C.rose},
+  {key:'close',title:'Close',band:RG_BAND_NEUTRAL,col:RG_C.muted},
+  {key:'win',title:'You win',band:RG_BAND_WIN,col:RG_C.green},
+];
+function rg_counterLayout(d){
+  const rows=d.counterList||[];
+  if(!rows.length) return [];
+  if(rows.length<=RG_CL_FIRST) return [{rows,compact:false,first:true}];
+  if(rows.length<=RG_CL_FIRST_C) return [{rows,compact:true,first:true}];
+  const out=[{rows:rows.slice(0,RG_CL_FIRST),compact:false,first:true}];
+  for(let i=RG_CL_FIRST;i<rows.length;i+=RG_CL_CONT) out.push({rows:rows.slice(i,i+RG_CL_CONT),compact:false,first:false});
+  return out;
+}
+function RgClBar({v}){
+  const has=rg_isNum(v);const w=has?Math.min(Math.abs(v)/3,1)*60:0;   // scale +-3.00 over 60px each way
+  return(<div style={{position:'relative',height:12}}>
+    <div style={{position:'absolute',left:60,top:-3,width:1,height:18,background:'rgba(255,255,255,0.45)'}}/>
+    {has&&<div style={{position:'absolute',top:1,height:10,borderRadius:5,left:v>=0?60:60-w,width:Math.max(w,2),background:v>0?RG_C.green:(v<0?RG_C.rose:RG_C.muted)}}/>}
+  </div>);
+}
+function RgCounterPage({data,num,total,label,layout,part}){
+  const all=data.counterList||[];
+  const pg=layout[part];
+  const rowH=pg.compact?21:25,fs=pg.compact?14:15;
+  const counts={beats:0,close:0,win:0};all.forEach(r=>{counts[r.verdict]=(counts[r.verdict]||0)+1;});
+  const worst=all.find(r=>r.verdict==='beats')||null;
+  const toughest=all[0]||null;
+  const top=pg.first?412:222;
+  const cell={fontFamily:RG_BC,fontWeight:700,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'};
+  const keyItem=(sym,txt)=><div style={{display:'flex',alignItems:'center',gap:8}}>{sym}<RgLbl size={10} ls={1}>{txt}</RgLbl></div>;
+  const keyBar=col=><div style={{width:22,height:10,borderRadius:5,background:col}}/>;
+  return(
+    <RgPage data={data} num={num} total={total} label={label}>
+      <RgTitle kicker="Opponent Combos · Your Record vs Each" title={pg.first?'Counter List':'Counter List · Continued'}/>
+      {pg.first&&<RgAt top={214}><RgBody size={13}>Every opponent combo you faced, worst matchup first. Plan answers for the ones at the top before your next event.</RgBody></RgAt>}
+      {pg.first&&worst&&<RgAt top={246}><div style={{...RG_BAND_LOSS_STRONG,padding:'18px 22px',display:'flex',flexDirection:'column',gap:12}}>
+        <RgLbl size={13} ls={4} color={RG_C.rose}>Your biggest problem</RgLbl>
+        <div style={{display:'flex',alignItems:'center',gap:28}}>
+          <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap:8}}>
+            <RgBig size={worst.oppCombo.length>22?24:30} style={{whiteSpace:'normal',lineHeight:1}}>{worst.oppCombo}</RgBig>
+            <RgLbl size={11} ls={2} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{'Played by '+worst.players.join(', ')+' · '+worst.battles+(worst.battles===1?' battle':' battles')}</RgLbl>
+          </div>
+          <div style={{display:'flex',flexDirection:'column',alignItems:'flex-end',gap:6,flexShrink:0}}>
+            <RgBig size={56} color={RG_C.rose}>{rg_rec(worst.w,worst.l)}</RgBig>
+            <RgBig size={20} color={RG_C.rose}>{rg_signed(worst.ppb)+' PPB'}</RgBig>
+          </div>
+          {worst.weakSpot&&<div style={{width:1,alignSelf:'stretch',background:'rgba(224,112,122,0.35)'}}/>}
+          {worst.weakSpot&&<div style={{width:180,flexShrink:0,display:'flex',flexDirection:'column',gap:6}}>
+            <RgLbl size={10} ls={2}>It beat your</RgLbl>
+            <RgBig size={20} style={{whiteSpace:'normal',lineHeight:1}}>{rg_bladeShort(worst.weakSpot.name)}</RgBig>
+            <RgLbl size={11} ls={1} color={RG_C.text}>{worst.weakSpot.l+' of its '+worst.l+(worst.l===1?' win':' wins')}</RgLbl>
+          </div>}
+        </div>
+      </div></RgAt>}
+      {pg.first&&!worst&&<RgAt top={246}><div style={{...RG_BAND_WIN_STRONG,padding:'18px 22px',display:'flex',flexDirection:'column',gap:10}}>
+        <RgLbl size={13} ls={4} color={RG_C.green}>No combo beat you</RgLbl>
+        <RgBig size={30}>{'Every matchup was close or a win'}</RgBig>
+        {toughest&&<RgLbl size={11} ls={2}>{'Toughest: '+toughest.oppCombo+' · '+rg_rec(toughest.w,toughest.l)+' · '+rg_signed(toughest.ppb)+' PPB'}</RgLbl>}
+      </div></RgAt>}
+      <RgAt top={top}><div style={{display:'flex',flexDirection:'column',gap:10}}>
+        <div style={{display:'grid',gridTemplateColumns:RG_CL_COLS,gap:8,padding:'0 16px'}}>
+          <RgLbl size={10} ls={2} color={RG_C.gold}>Opponent combo</RgLbl><RgLbl size={10} ls={2}>Played by</RgLbl>
+          <RgLbl size={10} ls={2} style={{textAlign:'right'}}>Btl</RgLbl><RgLbl size={10} ls={2} style={{textAlign:'right'}}>You</RgLbl>
+          <RgLbl size={10} ls={2} style={{textAlign:'center'}}>Your PPB vs it</RgLbl><RgLbl size={10} ls={2} style={{textAlign:'right'}}>PPB</RgLbl>
+          <RgLbl size={10} ls={2} style={{textAlign:'right'}}>Your combo vs it</RgLbl>
+        </div>
+        {RG_CL_GROUPS.map(g=>{
+          const rs=pg.rows.filter(r=>r.verdict===g.key);if(!rs.length) return null;
+          const cont=!pg.first&&layout.slice(0,part).some(q=>q.rows.some(r=>r.verdict===g.key));
+          return(<div key={g.key} style={{...g.band,padding:'10px 16px',display:'flex',flexDirection:'column',gap:6}}>
+            <div style={{display:'flex',alignItems:'center',gap:10}}>
+              <div style={{padding:'3px 8px',borderRadius:6,background:g.col,color:RG_C.bg,fontFamily:RG_BC,fontWeight:800,fontSize:12,letterSpacing:2,textTransform:'uppercase'}}>{g.title}</div>
+              <RgLbl size={10} ls={2}>{counts[g.key]+(counts[g.key]===1?' combo':' combos')+(cont?' · continued':'')}</RgLbl>
+            </div>
+            <div>{rs.map((r,i)=>(
+              <div key={r.oppCombo} style={{display:'grid',gridTemplateColumns:RG_CL_COLS,gap:8,alignItems:'center',height:rowH,borderTop:i?'1px solid rgba(169,177,214,0.12)':'none'}}>
+                <div style={{...cell,fontSize:fs,textTransform:'uppercase'}}>{r.oppCombo}</div>
+                <div style={{fontFamily:RG_INTER,fontSize:11,fontWeight:500,color:RG_C.muted,whiteSpace:'nowrap',overflow:'hidden',textOverflow:'ellipsis'}}>{r.players.join(', ')}</div>
+                <div style={{textAlign:'right',fontFamily:RG_BC,fontWeight:700,fontSize:fs,color:r.small?RG_C.muted:RG_C.text}}>{r.battles}{r.small&&<span style={{color:RG_C.gold}}>†</span>}</div>
+                <div style={{textAlign:'right',fontFamily:RG_BC,fontWeight:800,fontSize:fs+1}}>{rg_rec(r.w,r.l)}</div>
+                <RgClBar v={r.ppb}/>
+                <div style={{textAlign:'right',fontFamily:RG_BC,fontWeight:800,fontSize:fs+1,color:rg_signColor(r.ppb)}}>{rg_signed(r.ppb)}</div>
+                <div style={{display:'flex',justifyContent:'flex-end',gap:5,minWidth:0,fontFamily:RG_BC,fontWeight:700,fontSize:13,letterSpacing:1,textTransform:'uppercase',color:r.vsMine?RG_C.text:RG_C.muted}}>{r.vsMine?<><span style={{overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap',minWidth:0}}>{rg_bladeShort(r.vsMine.name)}</span><span style={{flexShrink:0}}>{rg_rec(r.vsMine.w,r.vsMine.l)}</span></>:'—'}</div>
+              </div>))}</div>
+          </div>);
+        })}
+      </div></RgAt>
+      <RgAt top={958}><div style={{display:'flex',flexDirection:'column',gap:8}}>
+        <div style={{display:'flex',alignItems:'center',gap:22}}>
+          <RgLbl size={10} ls={3} color={RG_C.gold}>Key</RgLbl>
+          {keyItem(<div style={{fontFamily:RG_BC,fontWeight:800,fontSize:15,color:RG_C.gold}}>†</div>,'Small sample · 2 battles or fewer')}
+          {keyItem(keyBar(RG_C.green),'You outscored it')}
+          {keyItem(keyBar(RG_C.rose),'It outscored you')}
+        </div>
+        <RgLbl size={9} ls={1} style={{whiteSpace:'normal',lineHeight:1.4}}>PPB = points you won minus points you lost, per battle · bar scale ±3.00 · "Your combo vs it" only shows where you met that combo 2+ times</RgLbl>
+      </div></RgAt>
+    </RgPage>
+  );
+}
+
 // ── 05 · BATTLE DYNAMICS ────────────────────────────────────────────────────
 function RgSlotCell({s}){
   const base={height:58,borderRadius:10,display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:4};
   if(!s||!s.tot) return <div style={{...base,background:'rgba(255,255,255,0.04)'}}><RgLbl size={14} ls={1}>—</RgLbl></div>;
   const win=s.winPct;
   const a=(0.10+Math.abs(win-50)/50*0.45).toFixed(2);
-  const bg=win>=50?'rgba(242,193,78,'+a+')':'rgba(224,112,122,'+a+')';
+  const bg=win>=50?'rgba(76,195,138,'+a+')':'rgba(224,112,122,'+a+')';
   return(<div style={{...base,background:bg}}>
     <RgBig size={20}>{Math.round(win)+'%'}</RgBig>
     <RgLbl size={10} ls={1} color={RG_C.text}>{rg_rec(s.w,s.l)+' · '+rg_signed(s.ppb)}</RgLbl>
@@ -10182,7 +10315,7 @@ function RgBattlePage({data,num,total,label}){
       <RgAt top={222}><div style={{...RG_BAND,padding:'18px 20px',display:'flex',flexDirection:'column',gap:8}}>
         <div style={{display:'flex',justifyContent:'space-between'}}>
           <RgLbl size={13} ls={4} color={RG_C.gold}>Results by slot</RgLbl>
-          <RgLbl size={10} ls={2}>Gold = winning · red = losing</RgLbl>
+          <RgLbl size={10} ls={2}>Green = winning · red = losing</RgLbl>
         </div>
         <div style={{display:'grid',gridTemplateColumns:slotGrid,gap:6}}>
           <div/><RgLbl size={10} ls={2} color={RG_C.gold} style={{gridColumn:'span 3',textAlign:'center'}}>Initial shuffle</RgLbl>
@@ -10222,7 +10355,7 @@ function RgBattlePage({data,num,total,label}){
           </div>
           <div style={{display:'grid',gridTemplateColumns:'62px 1fr 1fr 40px',gap:6}}>
             <div/><RgLbl size={10} ls={1} color={RG_C.rose} style={{textAlign:'right'}}>{'Allowed '+sumA}</RgLbl>
-            <RgLbl size={10} ls={1} color={RG_C.gold}>{'Scored '+sumS}</RgLbl><RgLbl size={10} ls={1} style={{textAlign:'right'}}>Net</RgLbl>
+            <RgLbl size={10} ls={1} color={RG_C.green}>{'Scored '+sumS}</RgLbl><RgLbl size={10} ls={1} style={{textAlign:'right'}}>Net</RgLbl>
           </div>
           {pts.map(p=>(
             <div key={p.combo} style={{display:'grid',gridTemplateColumns:'62px 1fr 1fr 40px',alignItems:'center',gap:6}}>
@@ -10232,8 +10365,8 @@ function RgBattlePage({data,num,total,label}){
                 <div style={{height:12,width:Math.round((p.allowed||0)/maxP*110),borderRadius:'6px 0 0 6px',background:RG_C.rose}}/>
               </div>
               <div style={{display:'flex',alignItems:'center',gap:5,borderLeft:'2px solid rgba(255,255,255,0.5)'}}>
-                <div style={{height:12,width:Math.round((p.scored||0)/maxP*110),borderRadius:'0 6px 6px 0',background:RG_C.gold}}/>
-                <RgLbl size={11} ls={0} color={RG_C.gold}>{p.scored||0}</RgLbl>
+                <div style={{height:12,width:Math.round((p.scored||0)/maxP*110),borderRadius:'0 6px 6px 0',background:RG_C.green}}/>
+                <RgLbl size={11} ls={0} color={RG_C.green}>{p.scored||0}</RgLbl>
               </div>
               <RgBig size={16} color={rg_signColor(p.net,0)} style={{textAlign:'right'}}>{rg_signed(p.net,0)}</RgBig>
             </div>))}
@@ -10383,14 +10516,14 @@ function rg_pressureRating(pct,field){
   if(!rg_isNum(pct)) return null;
   if(rg_isNum(field)){
     const g=pct-field;
-    if(g>=20) return {t:'Elite',bg:RG_C.gold};
-    if(g>=8)  return {t:'Above Avg',bg:RG_C.silver};
+    if(g>=20) return {t:'Elite',bg:RG_C.green};
+    if(g>=8)  return {t:'Above Avg',bg:'#A3E6C4'};
     if(g>=-8) return {t:'Near Avg',bg:RG_C.muted};
     if(g>=-20)return {t:'Below Avg',bg:RG_C.rose};
     return {t:'Well Below',bg:RG_C.rose};
   }
-  if(pct>=80) return {t:'Elite',bg:RG_C.gold};
-  if(pct>=65) return {t:'Strong',bg:RG_C.silver};
+  if(pct>=80) return {t:'Elite',bg:RG_C.green};
+  if(pct>=65) return {t:'Strong',bg:'#A3E6C4'};
   if(pct>=50) return {t:'Solid',bg:RG_C.muted};
   if(pct>=35) return {t:'Developing',bg:RG_C.rose};
   return {t:'Needs Work',bg:RG_C.rose};
@@ -10424,11 +10557,11 @@ function RgPressurePage({data,num,total,label}){
                 {rating&&<div style={{alignSelf:'flex-start',padding:'5px 10px',borderRadius:8,background:rating.bg,color:RG_C.bg,fontFamily:RG_BC,fontWeight:800,fontSize:13,letterSpacing:2,textTransform:'uppercase'}}>{rating.t}</div>}
               </div>
               <div style={{width:170,flexShrink:0}}>
-                <RgBig size={pct===100?76:84} color={has?(above?RG_C.gold:RG_C.text):RG_C.muted}>{has?pct+'%':'—'}</RgBig>
+                <RgBig size={pct===100?76:84} color={has?(above?RG_C.green:RG_C.text):RG_C.muted}>{has?pct+'%':'—'}</RgBig>
               </div>
               <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap:10}}>
                 <div style={{position:'relative',height:16,borderRadius:8,background:'rgba(255,255,255,0.10)'}}>
-                  {has&&<div style={{height:16,width:Math.max(0,Math.min(100,c.pct))+'%',borderRadius:8,background:above?RG_C.gold:RG_C.silver}}/>}
+                  {has&&<div style={{height:16,width:Math.max(0,Math.min(100,c.pct))+'%',borderRadius:8,background:above?RG_C.green:RG_C.silver}}/>}
                   {hasField&&<div style={{position:'absolute',left:Math.max(0,Math.min(100,c.field))+'%',top:-5,width:2,height:26,background:RG_C.text}}/>}
                 </div>
                 <div style={{display:'flex',justifyContent:'space-between',flexWrap:'wrap',columnGap:12,rowGap:4}}>
@@ -10481,15 +10614,15 @@ function RgRecapCard({card,layout,data}){
     return(<div style={{...RG_BAND_STRONG,...base,padding:16,display:'flex',flexDirection:'column',justifyContent:'center',gap:8}}>
       <RgLbl size={12} ls={4} color={RG_C.gold}>Summary</RgLbl>
       <RgBig size={30}>{'Swiss '+rg_rec(layout.sw.w,layout.sw.l)}</RgBig>
-      {layout.tc.n>0&&<RgBig size={30} color={RG_C.gold}>{'Top Cut '+rg_rec(layout.tc.w,layout.tc.l)}</RgBig>}
+      {layout.tc.n>0&&<RgBig size={30} color={RG_C.green}>{'Top Cut '+rg_rec(layout.tc.w,layout.tc.l)}</RgBig>}
       <RgLbl size={11} ls={1}>{(s.totalBattles||0)+' battles · net '+rg_signed(layout.net,0)+' · '+rg_signed(s.overallPPB)+' PPB'+(layout.byes?' · incl. '+layout.byes+(layout.byes===1?' bye':' byes'):'')}</RgLbl>
       <RgBody size={10}>“You” and “PPB” are from your side: your record and points per battle against each opponent combo.</RgBody>
     </div>);
   }
-  const m=card.m;const win=String(m.result).toUpperCase()==='WIN';const col=win?RG_C.gold:RG_C.rose;
+  const m=card.m;const win=String(m.result).toUpperCase()==='WIN';const col=win?RG_C.green:RG_C.rose;
   const combos=(m.topCombos||[]).slice(0,3);
   const cols='minmax(0, 1fr) 40px 52px';
-  return(<div style={{...(win?RG_BAND:RG_BAND_LOSS),...base,padding:'12px 16px',display:'flex',flexDirection:'column',gap:5}}>
+  return(<div style={{...(win?RG_BAND_WIN:RG_BAND_LOSS),...base,padding:'12px 16px',display:'flex',flexDirection:'column',gap:5}}>
     <div style={{display:'flex',alignItems:'center',gap:10}}>
       <div style={{padding:'4px 8px',borderRadius:6,background:col,color:RG_C.bg,fontFamily:RG_BC,fontWeight:800,fontSize:12,letterSpacing:2}}>{win?'WIN':'LOSS'}</div>
       <RgLbl size={11} ls={2}>{card.stage+' '+card.round}</RgLbl>
@@ -10547,6 +10680,8 @@ function rg_reportPages(d){
     {C:RgDeckPage,label:'The Deck'},
   ];
   if(rg_fieldCombos(d).length) pages.push({C:RgFieldPage,label:'Peer Comparison'});
+  const clLayout=rg_counterLayout(d);
+  clLayout.forEach((p,i)=>pages.push({C:RgCounterPage,label:'Counter List',props:{layout:clLayout,part:i}}));
   pages.push({C:RgBattlePage,label:'Battle Dynamics'});
   if(d.profile) pages.push({C:RgStylePage,label:'Style Profile'});
   pages.push({C:RgPressurePage,label:'Pressure'});
