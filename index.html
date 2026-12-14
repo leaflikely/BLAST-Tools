@@ -9509,7 +9509,7 @@ function rg_computeAllArchetypes(allRows, tournament, allReportData) {
 // Fonts: Barlow Condensed + Inter only. Colors: RG_C below — gold = the player and
 // good results, silver = other players, rose = losses and negatives.
 
-const RG_C={bg:'#0E1122',text:'#FFFFFF',muted:'#A9B1D6',gold:'#F2C14E',silver:'#C9D3E3',bronze:'#E08A4C',blue:'#5B6699',rose:'#E0707A',own:'#B24B5A',gray:'#7A82A8'};
+const RG_C={bg:'#0E1122',text:'#FFFFFF',muted:'#A9B1D6',gold:'#F2C14E',silver:'#C9D3E3',bronze:'#E08A4C',blue:'#5B6699',rose:'#E0707A',own:'#B24B5A',gray:'#7A82A8',green:'#4CC38A'};
 const RG_BC="'Barlow Condensed', sans-serif";
 const RG_INTER="Inter, sans-serif";
 const RG_BAND={background:'rgba(242,193,78,0.08)',boxShadow:'inset 0 0 0 1px rgba(242,193,78,0.22)',borderRadius:16};
@@ -9584,16 +9584,25 @@ const RG_FINISH_KINDS=[
   {re:/over/i,    name:'OVER',         short:'OVER',   color:RG_C.silver, opp:true},
   {re:/spin/i,    name:'SPIN',         short:'SPIN',   color:RG_C.blue,   opp:true},
 ];
+// Outcome colors: finishes the player SCORED use the green family (good), finishes scored ON the
+// player use the red family (bad). Each type keeps the same shade position in both families.
+const RG_FIN_POS={'XTREME':'#4CC38A','OVER':'#A3E6C4','BURST':'#2E9466','SPIN':'#1F6B4A','OWN FINISH':'#154733','LAUNCH ERROR':'#7FA892','OTHER':'#7FA892'};
+const RG_FIN_NEG={'XTREME':'#E0707A','OVER':'#F2AEB3','BURST':'#B44E59','SPIN':'#7C3540','OWN FINISH':'#52232B','LAUNCH ERROR':'#9A7A80','OTHER':'#9A7A80'};
+function rg_outcomeColor(k,side){
+  if(side==='scored') return RG_FIN_POS[k.name]||k.color;
+  if(side==='allowed') return RG_FIN_NEG[k.name]||k.color;
+  return k.color;
+}
 function rg_finishKind(type){
   for(const k of RG_FINISH_KINDS) if(k.re.test(type||'')) return k;
   return {name:'OTHER',short:'OTHER',color:RG_C.gray,opp:true};
 }
 // Groups finish rows ({type,count,pts}) by kind; points = count × value. Sorted by points.
-function rg_finishRows(list){
+function rg_finishRows(list,side){
   const m={};
   (list||[]).forEach(f=>{
     const k=rg_finishKind(f.type);const c=f.count||0;if(!c) return;
-    if(!m[k.name]) m[k.name]={...k,count:0,points:0,values:[]};
+    if(!m[k.name]) m[k.name]={...k,color:rg_outcomeColor(k,side),count:0,points:0,values:[]};
     m[k.name].count+=c;m[k.name].points+=c*(f.pts||0);
     if(m[k.name].values.indexOf(f.pts)<0) m[k.name].values.push(f.pts);
   });
@@ -9877,13 +9886,13 @@ function RgDonut({rows,total}){
     </div>
   </div>);
 }
-function RgFinishBand({title,rows}){
+function RgFinishBand({title,rows,color=RG_C.gold}){
   const total=rows.reduce((a,r)=>a+r.points,0);
   const count=rows.reduce((a,r)=>a+r.count,0);
   const gap=rows.length>5?4:9;
   return(<div style={{...RG_BAND,padding:'18px 20px',display:'flex',flexDirection:'column',gap:14,minWidth:0}}>
     <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline'}}>
-      <RgLbl size={13} ls={3} color={RG_C.gold}>{title}</RgLbl>
+      <RgLbl size={13} ls={3} color={color}>{title}</RgLbl>
       <RgLbl size={11} ls={2}>{count+(count===1?' finish':' finishes')}</RgLbl>
     </div>
     <div style={{display:'flex',alignItems:'center',gap:18}}>
@@ -9919,8 +9928,8 @@ function RgOverviewPage({data,num,total,label}){
     {l:'X-Side Set Win %',v:X.v,c:X.c},
   ];
   const fin=data.finishes||[];
-  const scored=rg_finishRows(fin.filter(f=>!f.negative));
-  const allowed=rg_finishRows(fin.filter(f=>f.negative));
+  const scored=rg_finishRows(fin.filter(f=>!f.negative),'scored');
+  const allowed=rg_finishRows(fin.filter(f=>f.negative),'allowed');
 
   const combos=(data.allComboDeck||data.deck||[]).slice().sort((a,b)=>b.battles-a.battles);
   const maxB=combos.reduce((a,c)=>Math.max(a,c.battles||0),0)||1;
@@ -9946,8 +9955,8 @@ function RgOverviewPage({data,num,total,label}){
           <RgLbl size={11} ls={2}>Points = finishes × finish value</RgLbl>
         </div>
         <div style={{display:'grid',gridTemplateColumns:'repeat(2, minmax(0, 1fr))',gap:12}}>
-          <RgFinishBand title="Scored by you" rows={scored}/>
-          <RgFinishBand title="Scored on you" rows={allowed}/>
+          <RgFinishBand title="Scored by you" rows={scored} color={RG_C.green}/>
+          <RgFinishBand title="Scored on you" rows={allowed} color={RG_C.rose}/>
         </div>
       </div></RgAt>
 
@@ -10054,8 +10063,8 @@ function RgDeckPage({data,num,total,label}){
                   </div>
                 </div>
                 <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap:14}}>
-                  <RgFinishStack title="Scored" color={RG_C.gold} rows={rg_finishRows(fin.scored)}/>
-                  <RgFinishStack title="Allowed" color={RG_C.rose} rows={rg_finishRows(fin.allowed)} oppPrefix/>
+                  <RgFinishStack title="Scored" color={RG_C.green} rows={rg_finishRows(fin.scored,'scored')}/>
+                  <RgFinishStack title="Allowed" color={RG_C.rose} rows={rg_finishRows(fin.allowed,'allowed')} oppPrefix/>
                 </div>
               </div>
             </div>);
@@ -10078,29 +10087,36 @@ function rg_fieldCombos(data){
   });
 }
 function RgDotStrip({peer}){
-  const W=672;
+  const W=672,H=150,AY=78;
   const players=peer.players||[];
   const me=players.find(x=>x.highlight);
   const maxB=players.reduce((a,x)=>Math.max(a,x.battles||0),0)||1;
-  const xOf=p=>Math.max(0,Math.min(100,p))/100*W;
-  // Other players: dots within 16px of the last dot on the line move to alternating rows above and below.
-  const dots=players.filter(x=>!x.highlight).map(x=>({...x,x:xOf(x.winPct),r:5+(x.battles||0)/maxB*5})).sort((a,b)=>a.x-b.x);
+  // Zoom to this combo's own range: covers every dot and the field average, padded 5 and rounded out to 10s.
+  const vals=players.map(x=>x.winPct).concat([peer.fieldAvgWinPct]).filter(rg_isNum);
+  let lo=vals.length?Math.max(0,Math.floor((Math.min(...vals)-5)/10)*10):0;
+  let hi=vals.length?Math.min(100,Math.ceil((Math.max(...vals)+5)/10)*10):100;
+  if(hi-lo<20){hi=Math.min(100,lo+20);lo=Math.max(0,hi-20);}
+  const xOf=p=>(Math.max(lo,Math.min(hi,p))-lo)/(hi-lo)*W;
+  const ticks=[];for(let t=lo;t<=hi;t+=10) ticks.push(t);
+  // Other players: dots within 20px of the last dot on the line move to alternating rows above and below.
+  const dots=players.filter(x=>!x.highlight).map(x=>({...x,x:xOf(x.winPct),r:6+(x.battles||0)/maxB*6})).sort((a,b)=>a.x-b.x);
   let lastX=-1e9,flip=0;
-  dots.forEach(d=>{if(d.x-lastX<16){d.dy=flip%2===0?-16:16;flip++;}else{d.dy=0;lastX=d.x;flip=0;}});
+  dots.forEach(d=>{if(d.x-lastX<20){d.dy=flip%2===0?-22:22;flip++;}else{d.dy=0;lastX=d.x;flip=0;}});
   const fx=xOf(peer.fieldAvgWinPct);
   const mx=xOf(me.winPct);
-  const youLeft=Math.max(-20,Math.min(W-60,mx-40));
+  const youLeft=Math.max(-20,Math.min(W-70,mx-45));
   const fieldLabelLeft=fx>W-90;
-  return(<div style={{position:'relative',height:118,width:W}}>
-    <div style={{position:'absolute',left:0,right:0,top:57,height:2,background:'rgba(169,177,214,0.25)'}}/>
-    <div style={{position:'absolute',left:fx-1,top:22,width:0,height:74,borderLeft:'2px dashed rgba(255,255,255,0.55)'}}/>
-    <div style={fieldLabelLeft?{position:'absolute',right:W-fx+6,top:20}:{position:'absolute',left:fx+6,top:20}}>
+  return(<div style={{position:'relative',height:H,width:W}}>
+    {ticks.map(t=><div key={'g'+t} style={{position:'absolute',left:xOf(t),top:AY-40,height:80,borderLeft:'1px solid rgba(169,177,214,0.10)'}}/>)}
+    <div style={{position:'absolute',left:0,right:0,top:AY-1,height:2,background:'rgba(169,177,214,0.25)'}}/>
+    <div style={{position:'absolute',left:fx-1,top:AY-52,width:0,height:92,borderLeft:'2px dashed rgba(255,255,255,0.55)'}}/>
+    <div style={fieldLabelLeft?{position:'absolute',right:W-fx+6,top:AY-54}:{position:'absolute',left:fx+6,top:AY-54}}>
       <RgLbl size={10} ls={1} color={RG_C.text}>{'Field '+rg_pctTxt(peer.fieldAvgWinPct)}</RgLbl>
     </div>
-    {dots.map((d,i)=><div key={i} title={d.name} style={{position:'absolute',left:d.x-d.r,top:58+d.dy-d.r,width:d.r*2,height:d.r*2,borderRadius:'50%',background:'rgba(201,211,227,0.65)'}}/>)}
-    <div style={{position:'absolute',left:mx-12,top:46,width:24,height:24,borderRadius:'50%',background:RG_C.gold,boxShadow:'0 0 0 4px rgba(242,193,78,0.25), 0 0 20px rgba(242,193,78,0.6)'}}/>
-    <div style={{position:'absolute',left:youLeft,top:0,width:80,textAlign:'center'}}><RgLbl size={12} ls={1} color={RG_C.gold}>{'You '+rg_pctTxt(me.winPct)}</RgLbl></div>
-    {[0,25,50,75,100].map(t=><div key={t} style={{position:'absolute',left:xOf(t)-20,top:102,width:40,textAlign:'center',fontFamily:RG_BC,fontWeight:700,fontSize:11,color:RG_C.muted}}>{t+'%'}</div>)}
+    {dots.map((d,i)=><div key={i} title={d.name} style={{position:'absolute',left:d.x-d.r,top:AY+d.dy-d.r,width:d.r*2,height:d.r*2,borderRadius:'50%',background:'rgba(201,211,227,0.65)'}}/>)}
+    <div style={{position:'absolute',left:mx-14,top:AY-14,width:28,height:28,borderRadius:'50%',background:RG_C.gold,boxShadow:'0 0 0 5px rgba(242,193,78,0.25), 0 0 22px rgba(242,193,78,0.6)'}}/>
+    <div style={{position:'absolute',left:youLeft,top:0,width:90,textAlign:'center'}}><RgLbl size={13} ls={1} color={RG_C.gold}>{'You '+rg_pctTxt(me.winPct)}</RgLbl></div>
+    {ticks.map(t=><div key={t} style={{position:'absolute',left:xOf(t)-20,top:H-16,width:40,textAlign:'center',fontFamily:RG_BC,fontWeight:700,fontSize:11,color:RG_C.muted}}>{t+'%'}</div>)}
   </div>);
 }
 function RgFieldPage({data,num,total,label}){
@@ -10115,7 +10131,7 @@ function RgFieldPage({data,num,total,label}){
           const top3=players.slice().sort((a,b)=>b.winPct-a.winPct||b.battles-a.battles).slice(0,3)
             .map(x=>(x.highlight?'YOU':rg_up(x.name))+' '+rg_pctTxt(x.winPct)).join(' · ');
           return(
-            <div key={p.comboName} style={{...RG_BAND,padding:'16px 24px',display:'flex',flexDirection:'column',gap:6}}>
+            <div key={p.comboName} style={{...RG_BAND,padding:'18px 24px',display:'flex',flexDirection:'column',gap:8}}>
               <div style={{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:16}}>
                 <RgBig size={22} style={{minWidth:0,overflow:'hidden',textOverflow:'ellipsis'}}>{p.comboName}</RgBig>
                 <RgLbl size={13} ls={2} color={RG_C.gold}>{'#'+rank+' of '+players.length+' by win %'}</RgLbl>
@@ -10125,8 +10141,8 @@ function RgFieldPage({data,num,total,label}){
             </div>);
         })}
       </div></RgAt>
-      <RgAt top={222+list.length*198+(list.length-1)*14+16}>
-        <RgLbl size={10} ls={1}>Each dot is one player on the exact same combo (3+ battles) · bigger dot = more battles</RgLbl>
+      <RgAt top={222+list.length*236+(list.length-1)*14+10}>
+        <RgLbl size={10} ls={1}>Each dot is one player on the exact same combo (3+ battles) · bigger dot = more battles · each scale zooms to its combo</RgLbl>
       </RgAt>
     </RgPage>
   );
