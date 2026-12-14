@@ -6670,8 +6670,10 @@ function tr_computeTournamentStats(allRows, tournament, winnerName) {
         : (r.Winner||'').toLowerCase()===(r.P2||'').toLowerCase();
       const pts = tr_finishPtsR(r);
       if (!combo || !player) return;
-      if (!comboMap[combo]) comboMap[combo] = {battles:0,wins:0,ptsS:0,ptsA:0,players:{}};
+      if (!comboMap[combo]) comboMap[combo] = {battles:0,wins:0,ptsS:0,ptsA:0,players:{},deckUses:new Set()};
       comboMap[combo].battles++;
+      // one deck use per player per match, however many battles it played in that match
+      comboMap[combo].deckUses.add(tr_getMatchKey(r, mkMap) + '|' + player.toLowerCase());
       if(won){comboMap[combo].wins++;comboMap[combo].ptsS+=pts;}else comboMap[combo].ptsA+=pts;
       if (!comboMap[combo].players[player]) comboMap[combo].players[player]={battles:0,wins:0,ptsS:0,ptsA:0};
       comboMap[combo].players[player].battles++;
@@ -6694,7 +6696,7 @@ function tr_computeTournamentStats(allRows, tournament, winnerName) {
       }))
       .sort((a,b) => b.ppb - a.ppb)
       .slice(0,2);
-    return { name, battles: s.battles, wins: s.wins, users, winPct, ppb, pilots };
+    return { name, battles: s.battles, decks: s.deckUses.size, wins: s.wins, users, winPct, ppb, pilots };
   }).sort((a,b) => b.battles - a.battles);
 
   const comboTableRows = combos.filter(c => c.battles >= 10);
@@ -15150,7 +15152,8 @@ const FINISH_STYLE = {
 // Slide 2 — the top combo takes the spotlight on the left with its blade big on the right,
 // then #2 to #5 as rows underneath. Spec v4 §5.
 async function statsMeta(ctx, A, st, W, H) {
-  const rows = (st.combos || []).slice(0, 5);
+  // ranked by deck uses (each time a player brought it to a match), then battles
+  const rows = (st.combos || []).slice().sort((a, b) => (b.decks || 0) - (a.decks || 0) || b.battles - a.battles).slice(0, 5);
   if (!rows.length) {
     labelText(ctx, 'NO COMBOS WERE RECORDED AT THIS EVENT', COL_LEFT, 480, 26, 2, MUTED);
     return;
@@ -15183,7 +15186,7 @@ async function statsMeta(ctx, A, st, W, H) {
   y += 56 * 0.9 + 18;
   // three stats in a row
   const c0 = rows[0];
-  const trio = [['USED', String(c0.battles), '#FFFFFF'], ['WIN', c0.winPct.toFixed(0) + '%', '#FFFFFF'],
+  const trio = [['DECKS', String(c0.decks || 0), '#FFFFFF'], ['BATTLE WIN', c0.winPct.toFixed(0) + '%', '#FFFFFF'],
                 ['PPB', ppbText(c0.ppb), c0.ppb < 0 ? NEG : '#FFFFFF']];
   let sx = COL_LEFT;
   trio.forEach(([cap, val, col]) => {
@@ -15202,19 +15205,19 @@ async function statsMeta(ctx, A, st, W, H) {
     const bm = await bladeOf(c.name);
     if (bm) drawContainBox(ctx, bm, x0 + 36 + 16, mid - 38, 76, 76);
     const tx = x0 + 36 + 16 + 76 + 16;
-    const statsW = 84 * 3, avail = COL_LEFT + cardW - 22 - statsW - tx - 16;
+    const colW = 104, statsW = colW * 3, avail = COL_LEFT + cardW - 22 - statsW - tx - 16;
     setFont(ctx, 800, 32, BC);
     const ns = fitLine(ctx, String(c.name).toUpperCase(), 800, 32, 16, avail, 0);
     setFont(ctx, 800, ns, BC); ctx.fillStyle = '#FFFFFF';
     drawT(ctx, String(c.name).toUpperCase(), tx, baseline(ctx, mid - ns * 0.55, ns * 1.1));
-    [['USED', String(c.battles), '#FFFFFF'], ['WIN', c.winPct.toFixed(0) + '%', '#FFFFFF'],
+    [['DECKS', String(c.decks || 0), '#FFFFFF'], ['BATTLE WIN', c.winPct.toFixed(0) + '%', '#FFFFFF'],
      ['PPB', ppbText(c.ppb), c.ppb < 0 ? NEG : '#FFFFFF']].forEach(([cap, val, col], j) => {
-      const cx = COL_LEFT + cardW - 22 - statsW + j * 84;
+      const cx = COL_LEFT + cardW - 22 - statsW + j * colW;
       labelText(ctx, cap, cx, mid - 24, 14, 2, MUTED);
       bigText(ctx, val, cx, mid - 24 + 14 + 4, 34, col);
     });
   }
-  labelText(ctx, 'MOST-USED COMBOS · PPB = POINTS WON MINUS POINTS LOST, PER BATTLE', COL_LEFT, 1206, 18, 2, MUTED);
+  labelText(ctx, 'DECKS = TIMES A PLAYER BROUGHT IT TO A MATCH · PPB = POINTS WON MINUS LOST, PER BATTLE', COL_LEFT, 1206, 18, 2, MUTED);
 }
 
 // Slide 3 — a donut of how battles ended, the side tug-of-war, and the die roll. Spec v4 §6.
