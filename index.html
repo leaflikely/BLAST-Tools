@@ -9700,7 +9700,8 @@ function RgPage({data,num,total,label,bigRings,children}){
   const ev=(data&&data.event)||{};
   const name=rg_up(data&&data.player&&data.player.name);
   return(
-    <div style={{width:816,height:1056,position:'relative',overflow:'hidden',flexShrink:0,
+    <div style={{width:816,height:1056,position:'relative',overflow:'hidden',flexShrink:0,margin:'0 auto', // centered in downloaded / shared HTML
+
       background:'radial-gradient(circle at 92% 6%, rgba(242,193,78,0.16) 0%, rgba(242,193,78,0) 38%), #0E1122',
       fontFamily:RG_INTER,color:RG_C.text,breakAfter:'page',pageBreakAfter:'always',
       WebkitPrintColorAdjust:'exact',printColorAdjust:'exact',
