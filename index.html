@@ -9600,9 +9600,13 @@ function rg_finishRows(list){
   return Object.values(m).sort((a,b)=>b.points-a.points||b.count-a.count);
 }
 
-// ── Blade pictures (same part library and default pictures as the Podium tab) ──
-// Loaded as data URLs so they also show in downloaded and printed reports.
-const RG_IMG={}; // combo name -> data URL, or null when there is no picture
+// ── Blade pictures ──────────────────────────────────────────────────────────
+// Found the same way the Podium tab finds them (window.pd_getPartPicture): the part's default picture,
+// a picture saved on this device, the site picture, then a wiki lookup through the Podium Worker
+// (saved on this device for next time). Kept as data URLs so they also show in downloaded and
+// printed reports. If the Podium code isn't there, the site picture is used.
+const RG_IMG={};        // combo name -> data URL (only pictures that were found; a miss is tried again next report)
+const rg_imgLoading={}; // combo name -> promise while its lookup runs
 let rg_partsIndexP=null;
 function rg_normPart(s){return String(s||'').toLowerCase().replace(/\s+/g,'');}
 function rg_loadPartsIndex(){
@@ -9615,7 +9619,19 @@ function rg_loadPartsIndex(){
   })();
   return rg_partsIndexP;
 }
-// The blade is the longest run of leading words that names a part ("Shark Scale 9-60 Narrow" -> Shark Scale).
+// The blade's name: the longest run of leading words that is a known part ("Shark Scale 9-60 Narrow" -> Shark Scale),
+// otherwise the words before the ratchet, and with no ratchet the first two words.
+function rg_bladeName(combo,idx){
+  const words=String(combo||'').trim().split(/\s+/).filter(Boolean);
+  for(let k=Math.min(4,words.length);k>=1;k--){
+    const e=idx.parts[rg_normPart(words.slice(0,k).join(' '))];
+    if(e) return e.name||words.slice(0,k).join(' ');
+  }
+  const r=words.findIndex(w=>/^\d+-\d+$/.test(w));
+  if(r>0) return words.slice(0,r).join(' ');
+  return words.slice(0,Math.min(2,words.length)).join(' ');
+}
+// Site picture for a combo's blade (fallback when the Podium code isn't available).
 function rg_bladeFile(combo,idx){
   const words=String(combo||'').trim().split(/\s+/);
   for(let k=Math.min(4,words.length);k>=1;k--){
@@ -9628,10 +9644,23 @@ function rg_bladeFile(combo,idx){
   }
   return null;
 }
+function rg_blobToDataURL(b){
+  return new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(b);});
+}
 async function rg_fetchDataURL(url){
   const r=await fetch(url);if(!r.ok) throw new Error('HTTP '+r.status);
-  const b=await r.blob();
-  return await new Promise((res,rej)=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.onerror=rej;fr.readAsDataURL(b);});
+  return rg_blobToDataURL(await r.blob());
+}
+const rg_withTimeout=(p,ms)=>Promise.race([p,new Promise(res=>setTimeout(()=>res(null),ms))]);
+async function rg_findBladePicture(combo){
+  const idx=await rg_loadPartsIndex();
+  if(typeof window.pd_getPartPicture==='function'){
+    // 15 s cap so printing never waits forever; a slow wiki lookup still finishes and is saved for next time
+    const blob=await rg_withTimeout(window.pd_getPartPicture(rg_bladeName(combo,idx),'blade').catch(()=>null),15000);
+    if(blob) return rg_blobToDataURL(blob);
+  }
+  const f=rg_bladeFile(combo,idx);
+  return f?rg_fetchDataURL(f):null;
 }
 function rg_reportCombos(d){
   const s=new Set();
@@ -9640,13 +9669,14 @@ function rg_reportCombos(d){
   return Array.from(s);
 }
 async function rg_loadBladeImages(names){
-  const need=names.filter(n=>!(n in RG_IMG));
-  if(!need.length) return;
-  const idx=await rg_loadPartsIndex();
-  await Promise.all(need.map(async n=>{
-    const f=rg_bladeFile(n,idx);
-    if(!f){RG_IMG[n]=null;return;}
-    try{RG_IMG[n]=await rg_fetchDataURL(f);}catch(e){RG_IMG[n]=null;}
+  await Promise.all(names.filter(n=>!RG_IMG[n]).map(n=>{
+    if(!rg_imgLoading[n]){
+      rg_imgLoading[n]=rg_findBladePicture(n)
+        .then(u=>{if(u) RG_IMG[n]=u;})
+        .catch(()=>{})
+        .then(()=>{delete rg_imgLoading[n];});
+    }
+    return rg_imgLoading[n];
   }));
 }
 function RgBlade({combo,size}){
@@ -16740,6 +16770,29 @@ $('dlFmt').onclick = async () => { const n = slideCount(); for (let i = 0; i < n
 function paintDownloadLabels() {
   $('dlFmt').textContent = `Download all ${slideCount()}`;
 }
+
+// ======================= shared with the Player Report tab =======================
+// A part's picture, found the same way the podium finds it: the part's chosen default picture,
+// then a picture saved on this device (wiki or upload), then the site picture, and last a wiki
+// lookup through the Worker — saved here like the Wiki button does, so the podium and the next
+// report reuse it. Returns a Blob, or null when no picture can be found.
+window.pd_getPartPicture = async (name, type = 'blade') => {
+  if (!name) return null;
+  if (!Object.keys(SITE).length) await loadSiteParts(); // the start-up below may still be loading it
+  const def = partDefault(name);
+  if (def && def !== 'main') { const b = await keyBlob(def); if (b) return b; }
+  const rec = await imgGet(partKey(name));
+  if (rec && rec.blob) return rec.blob;
+  const site = cxImg({ name });
+  if (site) { try { const r = await fetch(site); if (r.ok) return await r.blob(); } catch (e) { /* try the wiki */ } }
+  try {
+    const r = await fetch(`${workerUrl()}/podium/wiki?type=${encodeURIComponent(type)}&name=${encodeURIComponent(name)}`);
+    if (!r.ok) return null;
+    const blob = await fixBlob(await r.blob());
+    await putImage(partKey(name), blob, { source: 'wiki', name, type, sourceUrl: r.headers.get('X-Source-Url') || '' });
+    return blob;
+  } catch (e) { return null; }
+};
 
 // ======================= start =======================
 (async () => {
