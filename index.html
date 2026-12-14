@@ -15303,7 +15303,7 @@ function statsEnds(ctx, A, st, W, H) {
   ctx.fillStyle = '#FFFFFF'; ctx.fillRect(bLeft + inner / 2 - 1.5, yy, 3, barH);
   yy += barH + rowGap;
   labelText(ctx, ppbText(sB.ppb) + ' PPB', bLeft, yy, 20, 2, MUTED);
-  const midT = 'WHITE LINE = DEAD EVEN';
+  const midT = '50%';
   setFont(ctx, 700, 18, BC);
   labelText(ctx, midT, bLeft + (inner - (textW(ctx, midT, 2) - 2)) / 2, yy + 1, 18, 2, MUTED);
   const xp = ppbText(sX.ppb) + ' PPB';
@@ -15327,7 +15327,9 @@ function statsEnds(ctx, A, st, W, H) {
   setFont(ctx, 800, 44, BC); ctx.fillStyle = '#FFFFFF';
   drawT(ctx, `${pr.matchWinPct.toFixed(1)}% OF ROLL WINNERS WON THE MATCH`, COL_LEFT, baseline(ctx, dyy, 44));
   dyy += 44 + 14;
-  labelText(ctx, `WHITE LINE = 50%, A COIN FLIP · ${pr.matchWins} OF ${pr.decided} FINISHED MATCHES`, COL_LEFT, dyy, 18, 2, MUTED);
+  labelText(ctx, `${pr.matchWins} OF ${pr.decided} FINISHED MATCHES`, COL_LEFT, dyy, 18, 2, MUTED);
+  setFont(ctx, 700, 18, BC);
+  labelText(ctx, '50%', COL_LEFT + (dw - (textW(ctx, '50%', 2) - 2)) / 2, dyy, 18, 2, MUTED);
 }
 
 // Slide 1 — the battle count is the hero, then three tiles. Spec v4 §4.
