@@ -3412,6 +3412,12 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
             <option value="both">Podium + event report — 6 slides</option>
             <option value="stats">Event report only — 3 slides</option>
           </select>
+          <label style="margin-top:10px">Player slides</label>
+          <select id="pgPlayerStats" style="width:100%;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit">
+            <option value="classic">Classic — combos only</option>
+            <option value="stats">With stats — Swiss record, battle win %, PPB</option>
+          </select>
+          <div class="hint" id="pgPsNote" style="margin-top:6px"></div>
         </div>
       </div>
       <label>Event name</label>
@@ -15365,7 +15371,7 @@ async function drawSlideHeader(ctx, F, A, kind, logoSize = 200) {
   const logo = await logoImage();
   if (logo) drawContainBox(ctx, logo, COL_LEFT, headerTop, logoSize, logoSize);
   const tx = COL_LEFT + logoSize + 18;
-  const maxW = stats ? (W - tx - COL_LEFT) : (520 - 218);
+  const maxW = stats ? (W - tx - COL_LEFT) : (520 - logoSize - 18);
   const wm = { size: 22, sp: 3 };
   const ev = String(state.event || 'TOURNAMENT').toUpperCase();
   setFont(ctx, 800, 40, BC);
@@ -15399,6 +15405,38 @@ async function drawSlideHeader(ctx, F, A, kind, logoSize = 200) {
   return headerTop;
 }
 
+// ---- player slide layout v2 (spec v5) ----
+// Two layouts share one drawing routine: CLASSIC (combos only) and WITH STATS (record, battle win
+// and PPB from NCBLAST). Both: blade names always on two lines, bigger part pictures set close
+// together, combo bands anchored to the bottom so they fill the left column, CX extras as tags.
+const PL_LAYOUT = {
+  classic: { bandW: 500, bandH: 248, gap: 14, img: 156, nameSize: 31, nameBox: 64, ring: [806, 740], photo: [578, 250, 502, 1100] },
+  stats:   { bandW: 468, bandH: 280, gap: 12, img: 140, nameSize: 29, nameBox: 60, ring: [790, 700], photo: [546, 250, 534, 1100] },
+};
+const ORANGE_TAG = '#F08A24';   // a lock chip other than Standard rides on top of the blade picture
+const playerStatsOn = () => state.playerStats === true && statsAvailable();
+function slideLayoutFor(i) { return (playerStatsOn() && pgPlayerStats(i)) ? 'stats' : 'classic'; }
+// Blade names always take two lines: split the words as evenly as possible.
+function bladeLines(name) {
+  const w = String(name || '').toUpperCase().split(/\s+/).filter(Boolean);
+  if (w.length < 2) return w.length ? [w[0]] : [];
+  let best = 1, diff = Infinity;
+  for (let k = 1; k < w.length; k++) {
+    const d = Math.abs(w.slice(0, k).join(' ').length - w.slice(k).join(' ').length);
+    if (d < diff) { diff = d; best = k; }
+  }
+  return [w.slice(0, best).join(' '), w.slice(best).join(' ')];
+}
+// A small tag on a part picture. anchor 'top': y is the tag's top edge; 'bottom': its bottom edge.
+function drawTag(ctx, text, cx, y, anchor, bg) {
+  setFont(ctx, 800, 21, BC);
+  const tw = textW(ctx, text, 1) - 1, h = 28, w = tw + 16, x = cx - w / 2, top = anchor === 'top' ? y : y - h;
+  ctx.save(); ctx.shadowColor = 'rgba(14,17,34,0.6)'; ctx.shadowBlur = 8; ctx.shadowOffsetY = 2;
+  rr(ctx, x, top, w, h, 6); ctx.fillStyle = bg; ctx.fill(); ctx.restore();
+  setFont(ctx, 800, 21, BC); ctx.fillStyle = BG;
+  drawT(ctx, text, x + 8, baseline(ctx, top + 4, 21), 1);
+}
+
 async function renderSlide(canvas, si, fk, opts = {}) {
   const F = fmtOf();
   const W = F.W, H = F.H;
@@ -15422,8 +15460,10 @@ async function renderSlide(canvas, si, fk, opts = {}) {
   g.addColorStop(0, rgba(A, 0.26)); g.addColorStop(F.glow[2], rgba(A, 0)); g.addColorStop(1, rgba(A, 0));
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
 
+  const LV = slideLayoutFor(i), LY = PL_LAYOUT[LV], PS = LV === 'stats' ? pgPlayerStats(i) : null;
+
   // 2. stadium rings
-  const [rcx, rcy] = F.ring;
+  const [rcx, rcy] = LY.ring;
   const ring = (r, color, width, dash) => {
     ctx.beginPath(); ctx.arc(rcx, rcy, r, 0, Math.PI * 2);
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []); ctx.stroke(); ctx.setLineDash([]);
@@ -15434,20 +15474,22 @@ async function renderSlide(canvas, si, fk, opts = {}) {
   ctx.beginPath(); ctx.arc(rcx, rcy, 340, 0, Math.PI * 0.5); ctx.strokeStyle = rgba(A, 0.7); ctx.lineWidth = 5; ctx.stroke();
   ctx.lineCap = 'butt';
 
-  // 3. giant rank text (BC 800, line-height 0.9, glow)
+  // 3. giant rank text (BC 800, line-height 0.9, glow). Barlow's "1" carries extra room on its right,
+  // so the 1→S pair is pulled in to match the other letter gaps.
   {
     const size = 300, top = 130, text = ['1ST', '2ND', '3RD'][i];
     setFont(ctx, 800, size, BC);
     const y = baseline(ctx, top, size * 0.9);
-    const x = W - 28 - textW(ctx, text);
+    const first = text[0], rest = text.slice(1), k1 = first === '1' ? -Math.round(size * 0.02) : -2;
+    const w1 = textW(ctx, first, k1), x = W - 28 - (w1 + textW(ctx, rest, -2));
     ctx.save(); ctx.shadowColor = rgba(A, 0.45); ctx.shadowBlur = 60; ctx.fillStyle = A.hex;
-    drawT(ctx, text, x, y); ctx.restore();
+    drawT(ctx, first, x, y, k1); drawT(ctx, rest, x + w1, y, -2); ctx.restore();
   }
 
   // 4. player photo (default) or Discord portrait (backup)
   const photo = pl.noPhoto ? null : await getBitmap(photoKey(i));
   if (photo) {
-    const [bx, by, bw, bh] = F.photo;
+    const [bx, by, bw, bh] = LY.photo;
     const pf = opts.frames && opts.frames.photo ? opts.frames.photo : (pl.photoFrame || {})[F.key];
     drawPhoto(ctx, photo, bx, by, bw, bh, pf);
   } else {
@@ -15477,90 +15519,150 @@ async function renderSlide(canvas, si, fk, opts = {}) {
   };
   fade(H - 240, 240);
 
-  // 6. header (shared with the event-data slides)
-  const headerTop = await drawSlideHeader(ctx, F, A, 'podium');
-  // 7. name + quote
-  let y = headerTop + 200 + 28;
+  // 6. header (shared with the event-data slides), with a 180px logo
+  const headerTop = await drawSlideHeader(ctx, F, A, 'podium', 180);
+
+  // 7. name
+  let y = headerTop + 180 + 18;
   {
     const nm = String(pl.name || 'PLAYER').toUpperCase();
-    setFont(ctx, 800, 150, BC);
-    const ns = fitLine(ctx, nm, 800, 150, 100, 520, -1, 2);
+    const ns = fitLine(ctx, nm, 800, 130, 90, LY.bandW, -1, 2);
     ctx.fillStyle = '#FFFFFF';
     drawT(ctx, nm, COL_LEFT, baseline(ctx, y, ns * 0.9), -1);
     y += ns * 0.9;
-    const qt = String(pl.quote || '').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
-    if (qt) {
-      const qs = 36, qlh = qs * 1.15;
+  }
+  // quote: one line at 44px when it fits the column, otherwise wrapped to two lines (34px, smaller if needed)
+  const qt = String(pl.quote || '').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
+  const quoteLines = (maxW) => {
+    if (!qt) return null;
+    const text = '“' + qt + '”';
+    setFont(ctx, 600, 44, BC, true);
+    if (textW(ctx, text) <= maxW) return { size: 44, lines: [text] };
+    for (let qs = 34; qs >= 24; qs -= 2) {
       setFont(ctx, 600, qs, BC, true);
-      const lines = wrapGreedy(ctx, ('“' + qt + '”').split(/\s+/), 520, 0);
-      y += 8;
-      ctx.fillStyle = A.hex;
-      lines.forEach((ln, k) => drawT(ctx, ln, COL_LEFT, baseline(ctx, y + k * qlh, qlh)));
-      y += lines.length * qlh;
+      const lines = wrapGreedy(ctx, text.split(/\s+/), maxW, 0);
+      if (lines.length <= 2 || qs === 24) return { size: qs, lines };
+    }
+  };
+  if (LV === 'classic') {
+    const q = quoteLines(LY.bandW);
+    if (q) {
+      const qlh = q.size * 1.1; y += 8;
+      setFont(ctx, 600, q.size, BC, true); ctx.fillStyle = A.hex;
+      q.lines.forEach((ln, k) => drawT(ctx, ln, COL_LEFT, baseline(ctx, y + k * qlh, qlh)));
     }
   }
 
-  // 8. deck
-  const combos = [0, 1, 2].map(c => ({ c, L: comboLayout(pl.combos[c]) }));
-  const picture = async (t, c, x, py, s) => {
+  // 8. deck: bands anchored to the bottom (just above the footer line), all the same height
+  const deck = [0, 1, 2].map(c => ({ c, L: comboLayout(pl.combos[c]), st: PS ? PS.combos[c] : null }))
+    .filter(d => d.L || !exp);
+  if (PS) deck.sort((a, b) => (b.L ? (b.st ? b.st.ppb : -1e9) : -2e9) - (a.L ? (a.st ? a.st.ppb : -1e9) : -2e9));   // highest PPB first
+  const bottom = H - 96, n = deck.length;
+  let by = bottom - (n * LY.bandH + Math.max(0, n - 1) * LY.gap);
+  const picture = async (t, c, x, py, sz) => {
     const bm = t.name ? await tileBitmap(t) : null;
-    if (bm) drawContainBox(ctx, bm, x, py, s, s);
-    else if (!exp) placeholderBox(ctx, x, py, s, s);
-    if (t.name) hits.push({ x, y: py, w: s, h: s, c, name: t.name });
+    if (bm) drawContainBox(ctx, bm, x, py, sz, sz);
+    else if (!exp) placeholderBox(ctx, x, py, sz, sz);
+    if (t.name) hits.push({ x, y: py, w: sz, h: sz, c, name: t.name });
   };
-  // 8b. the deck (one output size: 1080x1350)
-  y += 28;
-  const colW = (488 - 32) / 3;
-  for (const { c, L } of combos) {
-    if (!L && exp) continue;
-    // lay out first (band height depends on the labels), then draw
-    let rowH = 120 + 10 + 28 * 1.05, labs = [];
-    if (L) {
-      labs = L.parts.map(t => t.label ? fitWrapped(ctx, t.label, 700, 28, 18, colW, 2, 0.5) : null);
-      rowH = 130 + Math.max(28 * 1.05, ...labs.filter(Boolean).map(l => l.lines.length * l.size * 1.05));
-    }
-    let cxLine = null;
-    if (L && L.cx) {
-      const sep = ' · ';
-      const full = L.cx.map(p => p.w.toUpperCase()).join(sep);
-      setFont(ctx, 700, 24, BC);
-      cxLine = { size: fitLine(ctx, full, 700, 24, 14, 488, 3) };
-    }
-    const bh = 12 + rowH + (cxLine ? 10 + cxLine.size * 1.2 : 0) + 12;
-    rr(ctx, 64, y, 520, bh, 20); ctx.fillStyle = rgba(A, 0.10); ctx.fill();
-    rr(ctx, 64.5, y + 0.5, 519, bh - 1, 19.5); ctx.strokeStyle = rgba(A, 0.28); ctx.lineWidth = 1; ctx.stroke();
-    const top = y + 12;
+  const bigV = (text, x, top, size, color, sp) => { setFont(ctx, 800, size, BC); ctx.fillStyle = color; drawT(ctx, text, x, baseline(ctx, top, size * 0.9), sp); };
+  for (const { c, L, st } of deck) {
+    const bx0 = COL_LEFT, bw = LY.bandW, bh = LY.bandH;
+    rr(ctx, bx0, by, bw, bh, 20); ctx.fillStyle = rgba(A, 0.10); ctx.fill();
+    rr(ctx, bx0 + 0.5, by + 0.5, bw - 1, bh - 1, 19.5); ctx.strokeStyle = rgba(A, 0.28); ctx.lineWidth = 1; ctx.stroke();
     if (!L) {
       ctx.fillStyle = 'rgba(255,255,255,0.35)'; setFont(ctx, 700, 24, BC);
       const t = `COMBO ${c + 1} NOT BUILT · SKIPPED IN THE PNG`;
-      drawT(ctx, t, 64 + (520 - textW(ctx, t, 2)) / 2, baseline(ctx, y + bh / 2 - 14, 28), 2);
-    } else {
-      for (let k = 0; k < L.parts.length; k++) {
-        const t = L.parts[k], x0 = 80 + k * (colW + 16);
-        await picture(t, c, x0 + (colW - 120) / 2, top, 120);
-        const lab = labs[k];
-        if (lab) {
-          const lh = lab.size * 1.05, blockH = lab.lines.length * lh;
-          let ly = top + 130 + (rowH - 130 - blockH) / 2;
-          setFont(ctx, 700, lab.size, BC); ctx.fillStyle = '#FFFFFF';
-          for (const ln of lab.lines) { drawT(ctx, ln, x0 + (colW - textW(ctx, ln, 0.5)) / 2, baseline(ctx, ly, lh), 0.5); ly += lh; }
-        }
+      drawT(ctx, t, bx0 + (bw - textW(ctx, t, 2)) / 2, baseline(ctx, by + bh / 2 - 14, 28), 2);
+      by += bh + LY.gap; continue;
+    }
+    const x0 = bx0 + 10, innerW = bw - 20, sz = LY.img, parts = L.parts;
+    // three parts share the width in equal columns; two parts sit with equal space around them
+    let colW, cellX;
+    if (parts.length === 2) { colW = sz + 2; const e = (innerW - 2 * colW) / 3; cellX = k => x0 + e + k * (colW + e); }
+    else { colW = (innerW - 2 * (parts.length - 1)) / parts.length; cellX = k => x0 + k * (colW + 2); }
+    const cTop = LV === 'stats' ? by + 10 : by + (bh - (sz + 6 + LY.nameBox)) / 2;
+    const picIdx = L.cx ? L.cx.findIndex(p => p.pic) : -1;
+    for (let k = 0; k < parts.length; k++) {
+      const t = parts[k], cx0 = cellX(k), px = cx0 + (colW - sz) / 2;
+      await picture(t, c, px, cTop, sz);
+      // name under the picture: blade on two lines; CX shows the main blade, the rest as tags
+      let lines = [];
+      if (t.name) lines = k === 0 ? (L.cx ? [L.cx[picIdx].w.toUpperCase()] : bladeLines(t.label)) : [t.label];
+      if (lines.length) {
+        let ls = LY.nameSize;
+        for (const ln of lines) ls = Math.min(ls, fitLine(ctx, ln, 700, LY.nameSize, 18, colW, 0.5));
+        const lh = ls, blockH = lines.length * lh;
+        let ly = cTop + sz + 6 + (LY.nameBox - blockH) / 2;
+        setFont(ctx, 700, ls, BC); ctx.fillStyle = '#FFFFFF';
+        for (const ln of lines) { drawT(ctx, ln, cx0 + (colW - (textW(ctx, ln, 0.5) - 0.5)) / 2, baseline(ctx, ly, lh), 0.5); ly += lh; }
       }
-      if (cxLine) {
-        const sep = ' · ', lh = cxLine.size * 1.2, ly = top + rowH + 10;
-        setFont(ctx, 700, cxLine.size, BC);
-        const segs = [];
-        L.cx.forEach((p, k) => { if (k) segs.push({ t: sep, color: 'rgba(169,177,214,0.45)' }); segs.push({ t: p.w.toUpperCase(), color: p.pic ? '#FFFFFF' : MUTED }); });
-        const total = textW(ctx, segs.map(s => s.t).join(''), 3);
-        let x = 80 + (488 - total) / 2;
-        const by = baseline(ctx, ly, lh);
-        for (const s of segs) { ctx.fillStyle = s.color; drawT(ctx, s.t, x, by, 3); x += textW(ctx, s.t, 3); }
+      if (k === 0 && L.cx && picIdx >= 0) {
+        const chip = L.cx.slice(0, picIdx).map(p => p.w.toUpperCase()).join(' ');
+        const extra = L.cx.slice(picIdx + 1).map(p => p.w.toUpperCase()).join(' ');
+        if (chip) drawTag(ctx, chip, cx0 + colW / 2, cTop - 4, 'top', ORANGE_TAG);
+        if (extra) drawTag(ctx, extra, cx0 + colW / 2, cTop + sz + 4, 'bottom', A.hex);
       }
     }
-    y += bh + 16;
+    if (LV === 'stats') {
+      // the combo's battle W–L and PPB, spread evenly across the band
+      const vTop = by + bh - 10 - 46 * 0.9, divY = vTop - 8;
+      ctx.fillStyle = rgba(A, 0.25); ctx.fillRect(x0, Math.round(divY), innerW, 1);
+      const has = !!st;
+      const groups = [[has ? `${st.w}–${st.l}` : '—', has ? '#FFFFFF' : MUTED, 'W–L'],
+                      [has ? ppbText(st.ppb) : '—', has ? (st.ppb > 0 ? POS : st.ppb < 0 ? NEG : '#FFFFFF') : MUTED, 'PPB']];
+      const widths = groups.map(([v, , cap]) => { setFont(ctx, 800, 46, BC); const a = textW(ctx, v, 1.5); setFont(ctx, 700, 27, BC); return a + 10 + textW(ctx, cap, 1.5); });
+      const e = (innerW - widths[0] - widths[1]) / 3;
+      let gx = x0 + e;
+      groups.forEach(([v, col, cap], g) => {
+        setFont(ctx, 800, 46, BC);
+        const base = baseline(ctx, vTop, 46 * 0.9), vw = textW(ctx, v, 1.5);
+        ctx.fillStyle = col; drawT(ctx, v, gx, base, 1.5);
+        setFont(ctx, 700, 27, BC); ctx.fillStyle = MUTED; drawT(ctx, cap, gx + vw + 10, base, 1.5);
+        gx += widths[g] + e;
+      });
+    }
+    by += bh + LY.gap;
   }
-  // 9. footer: points at whatever slide comes next (see footerFor)
-  drawFooterLine(ctx, F, si);
+
+  // 8c. with stats: the player's Swiss record, battle win and PPB under the photo, the quote above it
+  if (LV === 'stats' && PS) {
+    const RX = COL_LEFT + LY.bandW + 14, RW = 952 - LY.bandW - 14, SH = 129, sTop = bottom - SH;
+    rr(ctx, RX, sTop, RW, SH, 22); ctx.fillStyle = 'rgba(14,17,34,0.82)'; ctx.fill(); ctx.fillStyle = rgba(A, 0.16); ctx.fill();
+    rr(ctx, RX + 0.5, sTop + 0.5, RW - 1, SH - 1, 21.5); ctx.strokeStyle = rgba(A, 0.5); ctx.lineWidth = 1; ctx.stroke();
+    const items = [['SWISS', `${PS.swiss[0]}–${PS.swiss[1]}`, '#FFFFFF'],
+                   ['BATTLE WIN', Math.round(PS.win) + '%', '#FFFFFF'],
+                   ['PPB', ppbText(PS.ppb), PS.ppb > 0 ? POS : PS.ppb < 0 ? NEG : '#FFFFFF']];
+    const iw = items.map(([cap, v]) => { setFont(ctx, 700, 27, BC); const a = textW(ctx, cap, 1) - 1; setFont(ctx, 800, 62, BC); return Math.max(a, textW(ctx, v, 2) - 2); });
+    const e = (RW - iw.reduce((a, b) => a + b, 0)) / 4;
+    let ix = RX + e;
+    items.forEach(([cap, v, col], k) => {
+      const mid = ix + iw[k] / 2;
+      setFont(ctx, 700, 27, BC); ctx.fillStyle = MUTED;
+      drawT(ctx, cap, mid - (textW(ctx, cap, 1) - 1) / 2, baseline(ctx, sTop + 18, 27), 1);
+      setFont(ctx, 800, 62, BC); ctx.fillStyle = col;
+      drawT(ctx, v, mid - (textW(ctx, v, 2) - 2) / 2, baseline(ctx, sTop + 18 + 27 + 10, 62 * 0.9), 2);
+      ix += iw[k] + e;
+    });
+    const q = quoteLines(RW - 12);
+    if (q) {
+      const qlh = q.size * 1.1, qTop = sTop - 16 - q.lines.length * qlh;
+      setFont(ctx, 600, q.size, BC, true);
+      ctx.save(); ctx.shadowColor = 'rgba(14,17,34,0.85)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 2; ctx.fillStyle = A.hex;
+      q.lines.forEach((ln, k) => drawT(ctx, ln, RX + 6, baseline(ctx, qTop + k * qlh, qlh)));
+      ctx.restore();
+    }
+    // the PPB key along the bottom right
+    const k1 = 'PPB:', k2 = ' POINTS PER BATTLE = (POINTS WON − POINTS LOST) ÷ BATTLES PLAYED';
+    setFont(ctx, 700, 24, BC);
+    const kw = textW(ctx, k1, 0.8) + textW(ctx, k2, 0.8), kx = W - 64 - kw, kb = baseline(ctx, H - 50 - 24, 24);
+    ctx.fillStyle = '#FFFFFF'; drawT(ctx, k1, kx, kb, 0.8);
+    ctx.fillStyle = MUTED; drawT(ctx, k2, kx + textW(ctx, k1, 0.8), kb, 0.8);
+  }
+
+  // 9. footer: points at whatever slide comes next (see footerFor). With stats, only the short
+  // "2ND →" / "3RD →" pointers fit beside the PPB key, so longer footers are left off there.
+  if (LV !== 'stats' || footerFor(si).text.length <= 6) drawFooterLine(ctx, F, si);
   ctx.restore();
   if (canvas === big) previewHits = hits;
 }
@@ -15597,6 +15699,8 @@ function syncThumbs() {
   if (box) {
     box.hidden = !statsAvailable();        // nothing to choose when the event has no data
     $('pgMode').value = postMode();
+    $('pgPlayerStats').value = state.playerStats === true ? 'stats' : 'classic';
+    paintPlayerStatsNote();
   }
 }
 // Show a slide. A podium slide also switches the editor to that player; a data slide leaves it be.
@@ -16167,7 +16271,7 @@ async function openFraming(i, kind = 'avatar') {
   fr = { i, kind, fk, img, frame: Object.assign({}, FRAME0, saved || {}), drag: null };
   const c = $('frCanvas');
   if (kind === 'photo') {
-    const [, , bw, bh] = fmtOf(fk).photo;
+    const [, , bw, bh] = PL_LAYOUT[slideLayoutFor(i)].photo;
     c.width = bw; c.height = bh;
     c.style.aspectRatio = `${bw}/${bh}`; c.style.width = 'auto'; c.style.height = 'min(60vh, 520px)'; c.style.maxWidth = '100%';
     $('frTitle').textContent = `Adjust photo framing (${fmtOf(fk).label})`;
@@ -16312,6 +16416,64 @@ function pgStatsFor(event) {
   } catch (e) { console.error('Podium: could not work out the event stats', e); stats = null; }
   pgStatsCache = { event, stats };
   return stats;
+}
+
+// A podium player's numbers for the "with stats" slides, from the Player Report's own engine
+// (rg_computeStats), so a slide never disagrees with that player's report. Swiss record uses the
+// event's Challonge round count, with byes counted as wins (rg_applyByes does the same).
+// Per-combo W–L and PPB come from the combo in the battle data whose parts match the slide's combo.
+let pgPsCache = {};
+const comboKey = (c) => [norm(c.blade || ''), needRatchet(c) ? norm(c.ratchet || '') : '', needBit(c) ? norm(c.bit || '') : ''].join('|');
+function pgPlayerStats(i) {
+  const ev = dataEventName(), pl = state.players[i];
+  if (!ev || !pgRows.length || !pl || !String(pl.name || '').trim()) return null;
+  const name = String(pl.name).trim();
+  const key = ev + '|' + name.toLowerCase() + '|' + JSON.stringify((pl.combos || []).map(c => c ? [c.blade, c.ratchet, c.bit] : null)) + '|' + (pgLinks ? 1 : 0);
+  if (key in pgPsCache) return pgPsCache[key];
+  let out = null;
+  try {
+    if (typeof rg_computeStats === 'function') {
+      const rec = pgLinks && pgLinks[ev];
+      const swissN = rec && typeof rec.swissRounds === 'number' ? rec.swissRounds : 5;
+      const s = rg_computeStats(pgRows, ev, name, {}, swissN);
+      if (s && s.summary && s.summary.totalBattles > 0) {
+        const strip = ((s.matchResultStrip && s.matchResultStrip.swiss) || []).concat((s.matchResultStrip && s.matchResultStrip.topCut) || []);
+        const byeList = rec && rec.byes && Array.isArray(rec.byes[name.toLowerCase()]) ? rec.byes[name.toLowerCase()] : [];
+        const byes = [...new Set(byeList.filter(r => Number.isInteger(r) && r >= 1 && r <= swissN))].length;
+        const played = strip.slice(0, Math.max(0, swissN - byes));
+        const sw = played.filter(m => m.result === 'win').length + byes, sl = played.length - played.filter(m => m.result === 'win').length;
+        const byCombo = {};
+        (s.allComboDeck || []).forEach(d => { const p = comboFromName(d.name); if (p && !byCombo[comboKey(p)]) byCombo[comboKey(p)] = d; });
+        const combos = [0, 1, 2].map(c => {
+          const cc = pl.combos && pl.combos[c];
+          if (!cc || !cc.blade) return null;
+          const d = byCombo[comboKey(cc)];
+          if (!d || !d.battles) return null;
+          const w = Math.round(d.battles * d.winPct / 100);
+          return { w, l: d.battles - w, ppb: d.ppb, battles: d.battles };
+        });
+        out = { swiss: [sw, sl], win: s.summary.overallWinPct, ppb: s.summary.overallPPB, combos };
+      }
+    }
+  } catch (e) { console.error('Podium: could not work out the player stats', e); out = null; }
+  pgPsCache[key] = out;
+  return out;
+}
+// What the "Player slides" note under the switch should say.
+function paintPlayerStatsNote() {
+  const el = $('pgPsNote'); if (!el) return;
+  if (!playerStatsOn()) { el.textContent = ''; return; }
+  const missing = [], unmatched = [];
+  [0, 1, 2].forEach(i => {
+    const pl = state.players[i]; if (!pl || !String(pl.name || '').trim()) return;
+    const ps = pgPlayerStats(i);
+    if (!ps) missing.push(pl.name.trim());
+    else if ((pl.combos || []).some((c, k) => c && c.blade && !ps.combos[k])) unmatched.push(pl.name.trim());
+  });
+  const msg = [];
+  if (missing.length) msg.push(`No battles found for ${missing.join(', ')} at this event, so their slide stays classic.`);
+  if (unmatched.length) msg.push(`Some of ${unmatched.join(', ')}'s combos don't match the event's battle data and show "—".`);
+  el.textContent = msg.join(' ');
 }
 
 // Read the shared CSV the same way the other tools do.
@@ -16524,12 +16686,14 @@ async function pgFillPodium() {
 $('pgEvent').onchange = pgOnEventChosen;
 $('pgFill').onclick = pgFillPodium;
 $('pgMode').onchange = (e) => { state.postMode = e.target.value; save(); view = 0; scheduleRender(); };
+$('pgPlayerStats').onchange = (e) => { state.playerStats = e.target.value === 'stats'; save(); scheduleRender(); paintPlayerStatsNote(); };
 
 // The shared data arrives on page load and again whenever "Update tools" is used.
 function pgLoadShared(text) {
   // The recap's parser is used when it is there, because it also records who had pick priority.
   pgRows = text ? ((typeof tr_parseCSV === 'function') ? tr_parseCSV(text) : pgParseCSV(text)) : [];
   pgStatsCache = { event: null, stats: null };
+  pgPsCache = {};
   pgBuildEventList();
   $('pgPicks').hidden = true;
   pgSetStatus('');
