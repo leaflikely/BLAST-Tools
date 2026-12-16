@@ -14554,7 +14554,20 @@ async function loadSiteParts() {
     const r = await fetch(SITE_DIR + 'defaults.json', { cache: 'no-cache' });
     if (r.ok) SITE_DEFAULTS = (await r.json()).parts || {};
   } catch (e) { SITE_DEFAULTS = {}; }
+  // "Set as default" saves through the Worker to PodiumGraphic's parts/defaults.json, so read that
+  // too and keep whichever default is newer for each part.
+  try {
+    const ac = new AbortController(); setTimeout(() => ac.abort(), 4000);   // never hold up start-up
+    const r = await fetch(SHARED_DEFAULTS_URL + '?t=' + Date.now(), { cache: 'no-store', signal: ac.signal });
+    if (r.ok) {
+      const shared = (await r.json()).parts || {};
+      for (const [id, d] of Object.entries(shared)) {
+        if (d && d.key && (!SITE_DEFAULTS[id] || (d.at || 0) > (SITE_DEFAULTS[id].at || 0))) SITE_DEFAULTS[id] = d;
+      }
+    }
+  } catch (e) {}
 }
+const SHARED_DEFAULTS_URL = 'https://raw.githubusercontent.com/leaflikely/PodiumGraphic/main/parts/defaults.json';
 const siteEntry = (name) => (name ? SITE[norm(name)] : null) || null;
 // URL of the site's main picture for a part (kept as cxImg so the rest of the app stays the same)
 const cxImg = (tile) => { const e = tile && siteEntry(tile.name); return e && e.main ? SITE_DIR + e.main : null; };
