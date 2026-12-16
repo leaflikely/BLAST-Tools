@@ -9718,7 +9718,42 @@ function rg_reportCombos(d){
   if(d&&d.highlight&&d.highlight.value) s.add(d.highlight.value);
   return Array.from(s);
 }
+// Ratchet and bit pictures for a combo ("Wizard Rod 1-60 Free Ball" -> 1-60, Free Ball), found the same way
+// as the blade. A combo without a ratchet ("Glory Valkyrie Kick") has only a bit; a built-in ratchet-bit
+// ("Operate") is tried as a bit, then as a ratchet.
+const RG_PART_IMG={};   // combo name -> {ratchet, bit} data URLs (null where no picture was found)
+async function rg_findPartPicture(name,type){
+  if(!name) return null;
+  const idx=await rg_loadPartsIndex();
+  if(typeof window.pd_getPartPicture==='function'){
+    const blob=await rg_withTimeout(window.pd_getPartPicture(name,type).catch(()=>null),15000);
+    if(blob) return rg_blobToDataURL(blob);
+  }
+  const e=idx.parts[rg_normPart(name)];
+  if(!e) return null;
+  const d=idx.defaults[rg_normPart(name)];
+  const file=(d&&typeof d.key==='string'&&d.key.indexOf('site:')===0)?d.key.slice(5):e.main;
+  return file?rg_fetchDataURL('parts/'+file).catch(()=>null):null;
+}
+async function rg_comboParts(combo){
+  const idx=await rg_loadPartsIndex();
+  const blade=rg_bladeName(combo,idx);
+  const words=String(combo||'').trim().split(/\s+/).filter(Boolean);
+  const rest=words.slice(blade.split(/\s+/).length);
+  const ri=rest.findIndex(w=>/^\d+-\d+$/.test(w));
+  if(ri>=0) return {ratchet:rest[ri],bit:rest.slice(ri+1).join(' ')};
+  return {ratchet:'',bit:rest.join(' ')};
+}
+async function rg_loadPartImages(n){
+  if(RG_PART_IMG[n]) return;
+  const p=await rg_comboParts(n);
+  const ratchet=p.ratchet?await rg_findPartPicture(p.ratchet,'ratchet'):null;
+  let bit=p.bit?await rg_findPartPicture(p.bit,'bit'):null;
+  if(!bit&&p.bit&&!p.ratchet) bit=await rg_findPartPicture(p.bit,'ratchet');
+  RG_PART_IMG[n]={ratchet,bit,hasRatchet:!!p.ratchet,hasBit:!!p.bit};
+}
 async function rg_loadBladeImages(names){
+  await Promise.all(names.map(n=>rg_loadPartImages(n).catch(()=>{})));
   await Promise.all(names.filter(n=>!RG_IMG[n]).map(n=>{
     if(!rg_imgLoading[n]){
       rg_imgLoading[n]=rg_findBladePicture(n)
@@ -9728,6 +9763,27 @@ async function rg_loadBladeImages(names){
     }
     return rg_imgLoading[n];
   }));
+}
+// A whole combo: mode 'under' = blade on top, ratchet and bit side by side under it (The Deck);
+// mode 'column' = big blade with the ratchet and bit stacked beside it (Player Card).
+function RgComboArt({combo,mode,blade,small,gap}){
+  const g=gap||(mode==='column'?6:4);
+  const pp=RG_PART_IMG[combo]||{};
+  const pic=(src,s,alt)=>src?<img src={src} alt={alt} style={{width:s,height:s,objectFit:'contain',display:'block'}}/>:<div style={{width:s,height:s}}/>;
+  const smalls=[];
+  if(pp.hasRatchet!==false) smalls.push(pic(pp.ratchet,small,'ratchet'));
+  if(pp.hasBit!==false) smalls.push(pic(pp.bit,small,'bit'));
+  const inner=smalls.map((el,k)=><React.Fragment key={k}>{el}</React.Fragment>);
+  if(mode==='column') return(
+    <div style={{flexShrink:0,display:'flex',alignItems:'center',gap:g}}>
+      <RgBlade combo={combo} size={blade}/>
+      <div style={{display:'flex',flexDirection:'column',gap:g}}>{inner}</div>
+    </div>);
+  return(
+    <div style={{width:Math.max(blade,2*small+g),flexShrink:0,display:'flex',flexDirection:'column',alignItems:'center',gap:g}}>
+      <RgBlade combo={combo} size={blade}/>
+      <div style={{display:'flex',gap:g}}>{inner}</div>
+    </div>);
 }
 function RgBlade({combo,size}){
   const src=RG_IMG[combo];
@@ -9891,7 +9947,7 @@ function RgCardPage({data,num,total,label}){
       </div></RgAt>
 
       {hlName&&<RgAt top={standTop}><div style={{...RG_BAND_STRONG,padding:'20px 26px',display:'flex',alignItems:'center',gap:24}}>
-        <RgBlade combo={hlName} size={imgSize}/>
+        <RgComboArt combo={hlName} mode="column" blade={imgSize-10} small={Math.round(imgSize*0.46)}/>
         <div style={{flexGrow:1,minWidth:0,display:'flex',flexDirection:'column',gap:14}}>
           <RgLbl size={13} ls={4} color={RG_C.gold}>Standout Combo</RgLbl>
           <RgBig size={32} style={{overflow:'hidden',textOverflow:'ellipsis'}}>{hlName}</RgBig>
@@ -10054,10 +10110,6 @@ function RgSideMini({label,ppb,battles,color}){
 }
 function RgDeckPage({data,num,total,label}){
   const deck=(data.deck||[]).slice(0,3);
-  const others=(data.allComboDeck||[]).filter(c=>!deck.some(d=>d.name===c.name));
-  const alsoShown=others.slice(0,4);
-  const alsoTxt=alsoShown.map(c=>rg_up(c.name)+' '+c.battles+' btl '+rg_pctTxt(c.winPct)+' '+rg_signed(c.ppb)+' PPB').join(' · ')
-    +(others.length>alsoShown.length?' · +'+(others.length-alsoShown.length)+' more':'');
   return(
     <RgPage data={data} num={num} total={total} label={label}>
       <RgTitle kicker="Per-Combo Performance" title="The Deck"/>
@@ -10080,7 +10132,7 @@ function RgDeckPage({data,num,total,label}){
                 <RgLbl size={12} ls={2}>{c.battles+(c.battles===1?' battle':' battles')}</RgLbl>
               </div>
               <div style={{display:'flex',gap:20,alignItems:'center'}}>
-                <RgBlade combo={c.name} size={130}/>
+                <RgComboArt combo={c.name} mode="under" blade={96} small={46}/>
                 <div style={{width:270,flexShrink:0,display:'flex',flexDirection:'column',gap:12}}>
                   <div style={{display:'flex',gap:28}}>
                     <div style={{display:'flex',flexDirection:'column',gap:4}}><RgLbl size={10} ls={2}>Win %</RgLbl><RgBig size={40}>{rg_pctTxt(c.winPct)}</RgBig></div>
@@ -10113,7 +10165,6 @@ function RgDeckPage({data,num,total,label}){
       </div></RgAt>
       <RgAt top={966}><div style={{display:'flex',flexDirection:'column',gap:6}}>
         <RgLbl size={10} ls={1}>Tier = win % vs the field on the same combo · S +10%+ · A +3–10% · B ±3% · C −3–10% · D −10%+</RgLbl>
-        {others.length>0&&<RgLbl size={10} ls={1} style={{whiteSpace:'normal',lineHeight:1.3}}>{'Also played: '+alsoTxt}</RgLbl>}
       </div></RgAt>
     </RgPage>
   );
