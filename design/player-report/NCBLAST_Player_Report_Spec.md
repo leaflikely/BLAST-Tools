@@ -1,4 +1,6 @@
-# NCBLAST Player Report — Redesign Spec (v1.3, Dec 2026)
+# NCBLAST Player Report — Redesign Spec (v1.4, Dec 2026)
+
+**Changes in v1.4:** combos show the **whole combo**, not just the blade: page 01's standout combo is a big blade with the ratchet and bit stacked beside it; each combo on page 03 is the blade with the ratchet and bit side by side under it. The `ALSO PLAYED` line on page 03 is gone.
 
 **Changes in v1.3:** (1) **green = good result, red = bad result on every page**, not just the finish charts. Gold stays for the player, branding, labels, placements, tier badges, defining style traits and X-side (section 2). (2) A new page, **05 · Counter List**, sits right after Vs the Field. The report is now **9 pages**, and the old pages 05–08 are now 06–09.
 
@@ -109,7 +111,7 @@ Positions are left/top in px. See the reference pages for the full CSS.
   - Each tile is a band (rose band for losses), 124px tall, `padding: 12px 10px`. Contents: round (`SWISS 1`, `TOP CUT 1`) → score (big 34px, green for a win, rose for a loss; win tiles use the green band) → opponent (BC 700, 14px, uppercase, with an ellipsis if too long) → `WIN`/`LOSS`.
   - **More than 7 matches:** shrink the grid to fit (minimum tile width about 80px) or wrap to a second row.
 - **Standout combo** at (48, 746): a strong band, `padding: 20px 26px`, flex row with `gap: 24px`
-  - Blade picture 170×170
+  - Combo picture: blade 160×160 (140 when the page is crowded) with the ratchet and bit stacked to its right, about 46% of the blade's size each, 6px apart. A combo with no ratchet shows only the bit there.
   - Column: `STANDOUT COMBO` → name (big 32px) → WIN % / PPB / BATTLES (big 44px, each with a caption) → `TIER S · +21.7% WIN RATE VS 14 OTHERS ON THE SAME COMBO` (11px, muted)
 
 ### 02 · OVERVIEW — kicker `EVENT TOTALS`
@@ -132,7 +134,7 @@ Positions are left/top in px. See the reference pages for the full CSS.
 - One **band per main combo** (the top 3 by battles), stacked from y 222 with `gap: 12px`, `padding: 16px 20px`.
 - **Top row:** `01` (gold) · name (big 24px) · tier badge (28×28, gold background, dark letter) · `N BATTLES`
 - **Body row:**
-  1. Blade picture 130×130
+  1. Combo picture: blade 96×96 with the ratchet and bit side by side under it (46×46 each, 4px apart). A combo with no ratchet shows only the bit.
   2. Stats column, 270px wide:
      - WIN % and PPB (big 40px)
      - **Vs field bar:** a track `rgba(255,255,255,0.10)`, fill = win % (green when at or above the field, rose when below), a white 2px line at the field win %, header `VS FIELD · N OTHERS` with the gap `+21.7%` (gold, or rose if negative), and caption `WHITE LINE = FIELD x%`
@@ -140,7 +142,6 @@ Positions are left/top in px. See the reference pages for the full CSS.
   3. Finishes column: `SCORED` (green label `#4CC38A`, green-family colors) and `ALLOWED` (rose label, red-family colors). Each has a stacked bar 12px tall with segments sized by points, a header `N FINISHES · N PTS`, and a legend line (`SPIN 21 · OWN 1…`; the allowed legend uses an `OPP` prefix).
 - **Notes** at (48, 966):
   - Tier legend: `S +10%+ · A +3–10% · B ±3% · C −3–10% · D −10%+`
-  - `ALSO PLAYED:` followed by the other combos (name, battles, win %, PPB)
 
 ### 04 · VS THE FIELD — kicker `SAME COMBO · WHOLE FIELD`
 - One **band per main combo** (only combos with 3 or more battles), from y 222, `gap: 14px`, `padding: 18px 24px`.
