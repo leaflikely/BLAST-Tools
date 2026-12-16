@@ -3459,6 +3459,13 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
 
       <label>Quote <span class="hint" style="display:inline;margin:0">(optional, one short sentence, up to 50 characters)</span></label>
       <input type="text" id="pQuote" maxlength="50" placeholder="e.g. Wizard Rod never lets me down">
+      <div class="row" style="margin-top:8px;gap:10px;align-items:center">
+        <span class="hint" style="margin:0;white-space:nowrap">Quote outline <span style="opacity:.7">(all slides)</span></span>
+        <input type="range" id="qOutline" min="0" max="12" step="1" class="grow">
+        <span id="qOutlineVal" style="min-width:40px;text-align:right">3px</span>
+      </div>
+      <div class="row" style="margin-top:6px"><button id="qOutlineLock">Make this everyone's default</button></div>
+      <div class="status" id="qOutlineStatus"></div>
 
       <label>Player photo <span class="hint" style="display:inline;margin:0">(cut-out PNG with a see-through background)</span></label>
       <div class="row">
@@ -14521,6 +14528,23 @@ function comboTiles(c) {
 let SITE = {};
 const SITE_DIR = 'parts/';
 let SITE_DEFAULTS = {}; // parts/defaults.json: each part's default picture, shared by every device
+// Look settings everyone starts with (quote outline, …). The Worker saves them to PodiumGraphic's
+// parts/settings.json, read straight from GitHub so a new default reaches every device.
+const SETTINGS_URL = 'https://raw.githubusercontent.com/leaflikely/PodiumGraphic/main/parts/settings.json';
+let SITE_SETTINGS = {};
+async function loadSiteSettings() {
+  try { const r = await fetch(SETTINGS_URL + '?t=' + Date.now(), { cache: 'no-store' }); if (r.ok) SITE_SETTINGS = (await r.json()).settings || {}; }
+  catch (e) { SITE_SETTINGS = {}; }
+}
+// Quote outline thickness in px: whichever was set most recently, this device's choice or the shared
+// default (the same rule part defaults use). 3px when neither exists.
+function quoteOutline() {
+  const mine = state.quoteOutline, site = SITE_SETTINGS.quoteOutline;
+  const ok = (x) => x && Number.isInteger(x.value) && x.value >= 0 && x.value <= 12;
+  if (ok(mine) && (!ok(site) || (mine.at || 0) >= (site.at || 0))) return mine.value;
+  if (ok(site)) return site.value;
+  return 3;
+}
 async function loadSiteParts() {
   try {
     const r = await fetch(SITE_DIR + 'manifest.json', { cache: 'no-cache' });
@@ -15546,9 +15570,12 @@ async function renderSlide(canvas, si, fk, opts = {}) {
   };
   // a quote line with a thin black outline (drawn first, so the fill sits on top of it)
   const quoteLine = (ln, x, base) => {
-    ctx.save(); ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = '#000000';
-    if (HAS_SPACING) ctx.letterSpacing = '0px';
-    ctx.textAlign = 'left'; ctx.strokeText(ln, x, base); ctx.restore();
+    const ow = quoteOutline();
+    if (ow > 0) {
+      ctx.save(); ctx.lineWidth = ow; ctx.lineJoin = 'round'; ctx.strokeStyle = '#000000';
+      if (HAS_SPACING) ctx.letterSpacing = '0px';
+      ctx.textAlign = 'left'; ctx.strokeText(ln, x, base); ctx.restore();
+    }
     drawT(ctx, ln, x, base);
   };
   if (LV === 'classic') {
@@ -16259,6 +16286,26 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pk) clos
 
 $('pName').oninput = (e) => { state.players[slot].name = e.target.value; save(); scheduleRender(); };
 $('pQuote').oninput = (e) => { state.players[slot].quote = e.target.value; save(); scheduleRender(); };
+function paintOutline() { const v = quoteOutline(); $('qOutline').value = v; $('qOutlineVal').textContent = v + 'px'; }
+$('qOutline').oninput = (e) => {
+  state.quoteOutline = { value: parseInt(e.target.value, 10), at: Date.now() };
+  $('qOutlineVal').textContent = state.quoteOutline.value + 'px';
+  setStatus($('qOutlineStatus'), ''); save(); scheduleRender();
+};
+// Save the current thickness as the default everyone starts with (through the Worker, like part defaults).
+$('qOutlineLock').onclick = async () => {
+  const st = $('qOutlineStatus'), v = quoteOutline();
+  $('qOutlineLock').disabled = true; setStatus(st, 'Saving…');
+  try {
+    const r = await fetch(workerUrl() + '/podium/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ setting: 'quoteOutline', value: v }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || (r.status === 404 ? 'The Worker does not have this feature yet.' : 'Error ' + r.status));
+    SITE_SETTINGS.quoteOutline = { value: v, at: j.at || Date.now() };
+    state.quoteOutline = { value: v, at: SITE_SETTINGS.quoteOutline.at }; save();
+    setStatus(st, `Saved: everyone now starts with a ${v}px quote outline (other devices pick it up within a few minutes).`, 'ok');
+  } catch (e) { setStatus(st, 'Not saved for everyone: ' + (e.message || 'no answer from the Worker') + ' It still applies on this device.', 'err'); }
+  $('qOutlineLock').disabled = false;
+};
 $('pDiscord').oninput = (e) => { state.players[slot].discordId = e.target.value.trim(); save(); };
 
 async function refreshAvatarPreview() {
@@ -17111,6 +17158,7 @@ window.pd_getPartPicture = async (name, type = 'blade') => {
   await ensureFonts();
   $('pgMode').value = postMode();
   await loadSiteParts();
+  paintOutline(); loadSiteSettings().then(() => { paintOutline(); scheduleRender(); });   // the shared default arrives in the background
   try { await loadColorIndex(); } catch (e) {}
   selectSlot(0);
   refreshLogo();
