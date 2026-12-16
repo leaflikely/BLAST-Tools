@@ -15531,25 +15531,32 @@ async function renderSlide(canvas, si, fk, opts = {}) {
     drawT(ctx, nm, COL_LEFT, baseline(ctx, y, ns * 0.9), -1);
     y += ns * 0.9;
   }
-  // quote: one line at 44px when it fits the column, otherwise wrapped to two lines (34px, smaller if needed)
+  // quote: one line at 49px when it fits the column, otherwise wrapped to two lines (39px, smaller if needed)
   const qt = String(pl.quote || '').trim().replace(/^["“”']+|["“”']+$/g, '').trim();
   const quoteLines = (maxW) => {
     if (!qt) return null;
     const text = '“' + qt + '”';
-    setFont(ctx, 600, 44, BC, true);
-    if (textW(ctx, text) <= maxW) return { size: 44, lines: [text] };
-    for (let qs = 34; qs >= 24; qs -= 2) {
+    setFont(ctx, 600, 49, BC, true);
+    if (textW(ctx, text) <= maxW) return { size: 49, lines: [text] };
+    for (let qs = 39; qs >= 27; qs -= 2) {
       setFont(ctx, 600, qs, BC, true);
       const lines = wrapGreedy(ctx, text.split(/\s+/), maxW, 0);
-      if (lines.length <= 2 || qs === 24) return { size: qs, lines };
+      if (lines.length <= 2 || qs === 27) return { size: qs, lines };
     }
+  };
+  // a quote line with a thin black outline (drawn first, so the fill sits on top of it)
+  const quoteLine = (ln, x, base) => {
+    ctx.save(); ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.strokeStyle = '#000000';
+    if (HAS_SPACING) ctx.letterSpacing = '0px';
+    ctx.textAlign = 'left'; ctx.strokeText(ln, x, base); ctx.restore();
+    drawT(ctx, ln, x, base);
   };
   if (LV === 'classic') {
     const q = quoteLines(LY.bandW);
     if (q) {
       const qlh = q.size * 1.1; y += 8;
       setFont(ctx, 600, q.size, BC, true); ctx.fillStyle = A.hex;
-      q.lines.forEach((ln, k) => drawT(ctx, ln, COL_LEFT, baseline(ctx, y + k * qlh, qlh)));
+      q.lines.forEach((ln, k) => quoteLine(ln, COL_LEFT, baseline(ctx, y + k * qlh, qlh)));
     }
   }
 
@@ -15649,7 +15656,7 @@ async function renderSlide(canvas, si, fk, opts = {}) {
       const qlh = q.size * 1.1, qTop = sTop - 16 - q.lines.length * qlh;
       setFont(ctx, 600, q.size, BC, true);
       ctx.save(); ctx.shadowColor = 'rgba(14,17,34,0.85)'; ctx.shadowBlur = 14; ctx.shadowOffsetY = 2; ctx.fillStyle = A.hex;
-      q.lines.forEach((ln, k) => drawT(ctx, ln, RX + 6, baseline(ctx, qTop + k * qlh, qlh)));
+      q.lines.forEach((ln, k) => quoteLine(ln, RX + 6, baseline(ctx, qTop + k * qlh, qlh)));
       ctx.restore();
     }
     // the PPB key along the bottom right
