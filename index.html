@@ -2788,7 +2788,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-podium .preview{position:sticky;top:12px}
   #tool-podium .stage{display:flex;justify-content:center}
   #tool-podium #big{width:100%;max-width:540px;aspect-ratio:1080/1350;border-radius:10px;box-shadow:0 10px 40px #0008;background:#000}
-  #tool-podium .thumbs{display:flex;gap:10px;justify-content:center;margin-top:12px}
+  #tool-podium .thumbs{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:12px}
   #tool-podium .thumbs canvas{width:110px;aspect-ratio:1080/1350;border-radius:6px;cursor:pointer;border:2px solid transparent}
   #tool-podium .thumbs canvas.on{border-color:var(--acc)}
   #tool-podium .dl{display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap}
@@ -3409,6 +3409,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
           <div class="row" style="margin-top:8px;gap:6px"><span class="hint" style="width:34px;margin:0">1ST</span><select id="pgP0" class="grow"></select></div>
           <div class="row" style="margin-top:6px;gap:6px"><span class="hint" style="width:34px;margin:0">2ND</span><select id="pgP1" class="grow"></select></div>
           <div class="row" style="margin-top:6px;gap:6px"><span class="hint" style="width:34px;margin:0">3RD</span><select id="pgP2" class="grow"></select></div>
+          <div class="row" id="pgP3Row" style="margin-top:6px;gap:6px;display:none"><span class="hint" style="width:34px;margin:0">4TH</span><select id="pgP3" class="grow"></select></div>
           <div class="row" style="margin-top:8px"><button id="pgFill" class="primary">Fill podium from this event</button></div>
         </div>
         <div class="status" id="pgFillStatus"></div>
@@ -3456,6 +3457,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
 
     <div class="card">
       <h2>Podium players</h2>
+      <label style="display:flex;align-items:center;gap:8px;margin:0 0 10px;cursor:pointer"><input type="checkbox" id="pgFourth" style="width:auto;margin:0"> Include a 4th place graphic</label>
       <div class="tabs" id="tabs"></div>
       <div class="row" style="margin:-2px 0 10px">
         <button id="resetOne" class="danger">Reset this player</button>
@@ -14689,6 +14691,7 @@ const PLACES = [
   { short: '1ST', color: '#F2C14E', glow: 'rgba(242,193,78,' },
   { short: '2ND', color: '#C9D3E3', glow: 'rgba(201,211,227,' },
   { short: '3RD', color: '#E08A4C', glow: 'rgba(224,138,76,' },
+  { short: '4TH', color: '#3FC1B0', glow: 'rgba(63,193,176,' },   // only used while "Include a 4th place graphic" is ticked
 ];
 const TYPES = ['blade', 'ratchet', 'bit'];
 const TYPE_LABEL = { blade: 'BLADE', ratchet: 'RATCHET', bit: 'BIT' };
@@ -14828,7 +14831,7 @@ const blankCombo = () => ({ blade: '', ratchet: '', bit: '' });
 const blankPlayer = () => ({ name: '', discordId: '', combos: [blankCombo(), blankCombo(), blankCombo()] });
 let state = {
   worker: DEFAULT_WORKER, event: '', date: (() => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); })(),
-  players: [blankPlayer(), blankPlayer(), blankPlayer()], partTypes: {}, venue: '', region: '', city: '',
+  players: [blankPlayer(), blankPlayer(), blankPlayer(), blankPlayer()], fourth: false, partTypes: {}, venue: '', region: '', city: '',
 };
 try {
   const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
@@ -14838,6 +14841,10 @@ try {
   if (state.postMode === undefined && state.dataSlides !== undefined) state.postMode = state.dataSlides === false ? 'podium' : 'both';
   delete state.dataSlides; delete state.format;
 } catch (e) { /* ignore bad saved data */ }
+while (state.players.length < PLACES.length) state.players.push(blankPlayer());   // saved before 4th place existed
+// How many podium places are in use: 3, or 4 with the 4th place graphic turned on.
+const placeCount = () => state.fourth === true ? 4 : 3;
+const placeList = () => PLACES.slice(0, placeCount()).map((P, i) => i);
 let slot = 0;
 const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} };
 
@@ -15117,6 +15124,7 @@ const ACCENT = [
   { hex: '#F2C14E', rgb: '242,193,78' },  // 1st gold
   { hex: '#C9D3E3', rgb: '201,211,227' }, // 2nd silver
   { hex: '#E08A4C', rgb: '224,138,76' },  // 3rd bronze
+  { hex: '#3FC1B0', rgb: '63,193,176' },  // 4th teal
 ];
 // Instagram footer: the NEXT place, in the next place's color
 const FOOTER = [{ text: '2ND →', color: 1 }, { text: '3RD →', color: 2 }, { text: 'FOLLOW FOR THE NEXT EVENT', color: 2 }];
@@ -15304,7 +15312,7 @@ function postMode() {
 // The post, in order. Each entry is either a podium slot or one event-report slide.
 function slideList() {
   const m = postMode(), out = [];
-  if (m !== 'stats') for (let i = 0; i < 3; i++) out.push({ kind: 'podium', i });
+  if (m !== 'stats') for (let i = 0; i < placeCount(); i++) out.push({ kind: 'podium', i });
   if (m !== 'podium') DATA_KEYS.forEach(key => out.push({ kind: 'data', key }));
   return out;
 }
@@ -15756,7 +15764,7 @@ async function renderSlide(canvas, si, fk, opts = {}) {
   // 3. giant rank text (BC 800, line-height 0.9, glow). Barlow's "1" carries extra room on its right,
   // so the 1→S pair is pulled in to match the other letter gaps.
   {
-    const size = 300, top = 130, text = ['1ST', '2ND', '3RD'][i];
+    const size = 300, top = 130, text = PLACES[i].short;
     setFont(ctx, 800, size, BC);
     const y = baseline(ctx, top, size * 0.9);
     const first = text[0], rest = text.slice(1), k1 = first === '1' ? -Math.round(size * 0.02) : -2;
@@ -15966,7 +15974,7 @@ big.addEventListener('click', (e) => {
   const hit = previewHits.find(h => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h);
   if (hit) openColors(hit.c, hit.name);
 });
-// One thumbnail per slide. The podium is always three; the event-data slides come and go with
+// One thumbnail per slide. The podium is three or four; the event-data slides come and go with
 // the data, so the strip is rebuilt whenever the count changes.
 let view = 0;                 // the slide on the big preview (a podium slot, or a data slide)
 const thumbs = [];
@@ -16773,7 +16781,7 @@ function paintPlayerStatsNote() {
   const el = $('pgPsNote'); if (!el) return;
   if (!playerStatsOn()) { el.textContent = ''; return; }
   const missing = [], unmatched = [];
-  [0, 1, 2].forEach(i => {
+  placeList().forEach(i => {
     const pl = state.players[i]; if (!pl || !String(pl.name || '').trim()) return;
     const ps = pgPlayerStats(i);
     if (!ps) missing.push(pl.name.trim());
@@ -16883,15 +16891,21 @@ async function pgLoadLinks() {
   return pgLinks;
 }
 
-function pgRankedTop3(event) {
+// The top four names by final rank ('' where unknown). When Challonge has two players tied for 3rd
+// (no 3rd place match), the second one listed goes in 4th and tied is true.
+function pgRankedTop(event) {
   const rec = pgLinks && pgLinks[event];
   if (!rec || !Array.isArray(rec.placements)) return null;
   const byRank = {};
+  let tied = false;
   rec.placements.forEach(p => {
     const rank = Number(p && p.finalRank);
-    if (p && p.name && rank >= 1 && rank <= 3 && !byRank[rank]) byRank[rank] = String(p.name).trim();
+    if (!p || !p.name || !(rank >= 1 && rank <= 4)) return;
+    (byRank[rank] = byRank[rank] || []).push(String(p.name).trim());
   });
-  return (byRank[1] || byRank[2] || byRank[3]) ? [byRank[1] || '', byRank[2] || '', byRank[3] || ''] : null;
+  if (!byRank[4] && byRank[3] && byRank[3].length > 1) { byRank[4] = [byRank[3][1]]; tied = true; }
+  const names = [1, 2, 3, 4].map(r => (byRank[r] && byRank[r][0]) || '');
+  return names.slice(0, 3).some(Boolean) ? { names, tied } : null;
 }
 
 function pgSetStatus(msg, bad) {
@@ -16926,6 +16940,16 @@ function pgBuildEventList() {
   });
 }
 
+let pgPicksTop = null;    // the placements behind the names now in the pick lists
+const pgFourthTied = () => !!(state.fourth && pgPicksTop && pgPicksTop.tied);
+function pgPicksStatus() {
+  const many = state.fourth ? 'four' : 'three';
+  pgSetStatus(pgPicksTop
+    ? `Top ${many} filled in from Challonge — change any of them if the record is off.`
+      + (pgFourthTied() ? ' 3rd and 4th are tied there, so check which is which.' : '')
+    : `This event has no Challonge link, so pick the top ${many} yourself.`, !pgPicksTop);
+}
+
 async function pgOnEventChosen() {
   const event = $('pgEvent').value;
   const picks = $('pgPicks');
@@ -16933,8 +16957,8 @@ async function pgOnEventChosen() {
   pgSetStatus('Looking up the placements…');
   await pgLoadLinks();
   const players = pgPlayersAt(event);
-  const top3 = pgRankedTop3(event);
-  [0, 1, 2].forEach(i => {
+  const top = pgRankedTop(event);
+  PLACES.forEach((P, i) => {
     const sel = $('pgP' + i);
     sel.innerHTML = '';
     const blank = document.createElement('option');
@@ -16945,21 +16969,21 @@ async function pgOnEventChosen() {
       o.value = p; o.textContent = p;
       sel.appendChild(o);
     });
-    sel.value = (top3 && players.includes(top3[i])) ? top3[i] : '';
+    sel.value = (top && players.includes(top.names[i])) ? top.names[i] : '';
   });
   picks.hidden = false;
-  pgSetStatus(top3
-    ? 'Top three filled in from Challonge — change any of them if the record is off.'
-    : 'This event has no Challonge link, so pick the top three yourself.', !top3);
+  pgPicksTop = top;
+  pgPicksStatus();
 }
 
-async function pgFillPodium() {
+// only = fill just that one place and leave the others as they are (used when 4th place is turned on)
+async function pgFillPodium(only) {
   const event = $('pgEvent').value;
   if (!event) return;
-  const chosen = [0, 1, 2].map(i => $('pgP' + i).value);
+  const chosen = placeList().map(i => (only === undefined || only === i) ? $('pgP' + i).value : '');
   if (!chosen.some(Boolean)) { pgSetStatus('Pick at least one player first.', true); return; }
   const filled = [];
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < chosen.length; i++) {
     const name = chosen[i];
     if (!name) continue;
     // A different person in this slot means the picture on it belongs to someone else.
@@ -16989,11 +17013,12 @@ async function pgFillPodium() {
   scheduleRender();
   const thin = filled.filter(f => f.combos < 3).map(f => f.name);
   pgSetStatus(`Filled ${filled.length} player${filled.length === 1 ? '' : 's'} from ${event}.`
-    + (thin.length ? ` ${thin.join(' and ')} had fewer than 3 combos recorded.` : ''), false);
+    + (thin.length ? ` ${thin.join(' and ')} had fewer than 3 combos recorded.` : '')
+    + (pgFourthTied() ? ' 3rd and 4th are tied on Challonge, so check which is which.' : ''), false);
 }
 
 $('pgEvent').onchange = pgOnEventChosen;
-$('pgFill').onclick = pgFillPodium;
+$('pgFill').onclick = () => pgFillPodium();
 $('pgMode').onchange = (e) => { state.postMode = e.target.value; save(); view = 0; scheduleRender(); };
 $('pgPlayerStats').onchange = (e) => { state.playerStats = e.target.value === 'stats'; save(); scheduleRender(); paintPlayerStatsNote(); };
 
@@ -17012,6 +17037,38 @@ if (window.SHARED_CSV_LISTENERS) {
   if (window.SHARED_CSV && window.SHARED_CSV.text) pgLoadShared(window.SHARED_CSV.text);
 }
 
+// ── 4TH PLACE ─────────────────────────────────────────────────────────────────
+// Turning it off only hides the 4th player; everything entered for them is still there if it goes back on.
+function paintFourth() {
+  const on = state.fourth === true, n = placeCount();
+  $('pgFourth').checked = on;
+  $('pgP3Row').style.display = on ? '' : 'none';
+  $('tabs').children[3].style.display = on ? '' : 'none';
+  $('resetAll').textContent = `Reset all ${n}`;
+  const names = { podium: `Podium only — ${n} slides`, both: `Podium + event report — ${n + DATA_KEYS.length} slides` };
+  [...$('pgMode').options].forEach(o => { if (names[o.value]) o.textContent = names[o.value]; });
+}
+$('pgFourth').onchange = async (e) => {
+  const was = slideAt(view);
+  state.fourth = e.target.checked; save();
+  paintFourth();
+  if (state.fourth) {
+    selectSlot(3);
+    // The podium was already filled from this event: bring in the 4th player too, without touching the others.
+    const ev = $('pgEvent').value;
+    if (ev && !$('pgPicks').hidden) {
+      if (ev === state.dataEvent && $('pgP3').value && !String(state.players[3].name || '').trim()) await pgFillPodium(3);
+      else pgPicksStatus();
+    }
+    return;
+  }
+  if (slot === 3) { selectSlot(0); return; }
+  // stay on the same slide; the report slides after the podium have moved up by one
+  const at = slideList().findIndex(s => was && s.kind === was.kind && s.i === was.i && s.key === was.key);
+  view = at >= 0 ? at : 0;
+  scheduleRender();
+};
+
 // ── RESET ─────────────────────────────────────────────────────────────────────
 // Clears one podium player back to empty: name, quote, Discord id, all three combos, and the
 // photo and avatar held for that slot. The event details, the logo and the saved part pictures
@@ -17029,8 +17086,8 @@ $('resetOne').onclick = async () => {
   await resetPlayer(slot);
 };
 $('resetAll').onclick = async () => {
-  if (!confirm('Clear all 3 podium players? Their names, quotes, combos and pictures go back to empty. The event details stay.')) return;
-  for (let i = 0; i < 3; i++) await resetPlayer(i);
+  if (!confirm('Clear all ' + placeCount() + ' podium players? Their names, quotes, combos and pictures go back to empty. The event details stay.')) return;
+  for (const i of placeList()) await resetPlayer(i);
   selectSlot(0);
 };
 
@@ -17413,6 +17470,7 @@ window.pd_getPartPicture = async (name, type = 'blade') => {
   await ensureFonts();
   $('pgMode').value = postMode();
   await loadSiteParts();
+  paintFourth();
   paintOutline(); loadSiteSettings().then(() => { paintOutline(); scheduleRender(); });   // the shared default arrives in the background
   try { await loadColorIndex(); } catch (e) {}
   selectSlot(0);
