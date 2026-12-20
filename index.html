@@ -15225,11 +15225,12 @@ function drawContainBox(ctx, img, x, y, w, h) { // object-fit: contain, centered
   ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
 }
 // Player photo: object-fit contain, standing on the bottom edge of the box. frame = optional drag/zoom.
+// The box only sets the size and position: the photo is never cut on its left side, it carries on behind the combos.
 function drawPhoto(ctx, img, bx, by, bw, bh, frame) {
   const f = Object.assign({}, FRAME0, frame || {});
   const k = Math.min(bw / img.width, bh / img.height) * f.s;
   const dw = img.width * k, dh = img.height * k;
-  ctx.save(); ctx.beginPath(); ctx.rect(bx, by, bw, bh); ctx.clip();
+  ctx.save(); ctx.beginPath(); ctx.rect(0, by, bx + bw, bh); ctx.clip();
   ctx.drawImage(img, bx + (bw - dw) / 2 + f.dx * bw, by + bh - dh + f.dy * bh, dw, dh);
   ctx.restore();
 }
@@ -15865,7 +15866,9 @@ async function renderSlide(canvas, si, fk, opts = {}) {
   const bigV = (text, x, top, size, color, sp) => { setFont(ctx, 800, size, BC); ctx.fillStyle = color; drawT(ctx, text, x, baseline(ctx, top, size * 0.9), sp); };
   for (const { c, L, st } of deck) {
     const bx0 = COL_LEFT, bw = LY.bandW, bh = LY.bandH;
-    rr(ctx, bx0, by, bw, bh, 20); ctx.fillStyle = rgba(A, 0.10); ctx.fill();
+    rr(ctx, bx0, by, bw, bh, 20);
+    if (photo) { ctx.fillStyle = 'rgba(14,17,34,0.82)'; ctx.fill(); }   // the photo can reach behind the combos: keep them readable
+    ctx.fillStyle = rgba(A, 0.10); ctx.fill();
     rr(ctx, bx0 + 0.5, by + 0.5, bw - 1, bh - 1, 19.5); ctx.strokeStyle = rgba(A, 0.28); ctx.lineWidth = 1; ctx.stroke();
     if (!L) {
       ctx.fillStyle = 'rgba(255,255,255,0.35)'; setFont(ctx, 700, 24, BC);
@@ -16588,9 +16591,10 @@ async function openFraming(i, kind = 'avatar') {
   fr = { i, kind, fk, img, frame: Object.assign({}, FRAME0, saved || {}), drag: null };
   const c = $('frCanvas');
   if (kind === 'photo') {
-    const [, , bw, bh] = PL_LAYOUT[slideLayoutFor(i)].photo;
-    c.width = bw; c.height = bh;
-    c.style.aspectRatio = `${bw}/${bh}`; c.style.width = 'auto'; c.style.height = 'min(60vh, 520px)'; c.style.maxWidth = '100%';
+    const LY = PL_LAYOUT[slideLayoutFor(i)], [bx, , bw, bh] = LY.photo;
+    fr.box = [bx, 0, bw, bh]; fr.deckRight = COL_LEFT + LY.bandW;
+    c.width = bx + bw; c.height = bh;   // the full slide width: the photo may reach behind the combos
+    c.style.aspectRatio = `${c.width}/${c.height}`; c.style.width = '100%'; c.style.height = 'auto'; c.style.maxWidth = '520px';
     $('frTitle').textContent = `Adjust photo framing (${fmtOf(fk).label})`;
   } else {
     c.width = 720; c.height = 720;
@@ -16624,7 +16628,10 @@ function drawFraming() {
   if (fr.kind === 'photo') {
     x.clearRect(0, 0, c.width, c.height);
     x.fillStyle = '#161a30'; x.fillRect(0, 0, c.width, c.height);
-    drawPhoto(x, fr.img, 0, 0, c.width, c.height, fr.frame);
+    drawPhoto(x, fr.img, ...fr.box, fr.frame);
+    // shade the side the combos cover
+    x.fillStyle = 'rgba(11,14,28,0.6)'; x.fillRect(0, 0, fr.deckRight, c.height);
+    setFont(x, 700, 34, BC); x.fillStyle = 'rgba(255,255,255,0.6)'; drawT(x, 'BEHIND THE COMBOS', 28, 56, 2);
     x.strokeStyle = PLACES[fr.i].color; x.lineWidth = 4; x.strokeRect(2, 2, c.width - 4, c.height - 4);
     return;
   }
@@ -16656,7 +16663,7 @@ function closeFraming(keep) {
     if (!fr || !fr.drag) return;
     const [x, y] = toCanvas(e);
     // avatar: moves are a share of the circle's width; photo: a share of the box's width and height
-    const Dx = fr.kind === 'photo' ? c.width : c.width * 0.8, Dy = fr.kind === 'photo' ? c.height : c.width * 0.8;
+    const Dx = fr.kind === 'photo' ? fr.box[2] : c.width * 0.8, Dy = fr.kind === 'photo' ? fr.box[3] : c.width * 0.8;
     fr.frame.dx += (x - fr.drag[0]) / Dx; fr.frame.dy += (y - fr.drag[1]) / Dy;
     fr.drag = [x, y]; drawFraming();
   });
