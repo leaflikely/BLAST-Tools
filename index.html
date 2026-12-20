@@ -2482,6 +2482,12 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
     #tool-database .db-m-pane[hidden] { display: none; }
     #tool-database .db-m-grid { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; align-items: center; margin-bottom: 10px; }
     #tool-database .db-m-grid label { font-family: 'IBM Plex Mono', monospace; font-size: 10px; letter-spacing: 0.1em; color: var(--muted); text-transform: uppercase; }
+    #tool-database .db-dk-sub { font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 1.6; color: var(--muted); margin: 2px 0 12px; }
+    #tool-database .db-dk-row { margin: 0 0 12px; }
+    #tool-database .db-dk-row label { display: flex; justify-content: space-between; gap: 10px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+    #tool-database .db-dk-row .db-input { width: 100%; box-sizing: border-box; }
+    #tool-database .db-dk-note { font-size: 12px; color: var(--accent); margin-top: 4px; }
+    #tool-database .db-dk-note:empty { display: none; }
     #tool-database .db-m-preview { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 10px; }
     #tool-database .db-m-count { font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--accent); margin-bottom: 6px; }
     #tool-database .db-m-sample { font-family: 'IBM Plex Mono', monospace; font-size: 11px; line-height: 1.7; }
@@ -3297,6 +3303,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
 
       <div class="db-editbar" id="db-edit-bar" hidden>
         <button class="db-btn" id="db-fix-btn" type="button" disabled>Fix tools</button>
+        <button class="db-btn" id="db-deck-btn" type="button" disabled title="Click any battle of the match first, then change a player's combo everywhere it was used in that match">Edit deck</button>
         <button class="db-btn danger" id="db-del-rows" type="button" disabled>Delete selected rows</button>
         <button class="db-btn danger" id="db-del-event" type="button" disabled>Delete this event's rows</button>
         <button class="db-btn" id="db-undo-last" type="button" disabled>Undo last change</button>
@@ -12678,6 +12685,7 @@ function db_syncEditBar() {
   document.getElementById('db-del-event').disabled = !(s.editMode && s.event);
   document.getElementById('db-undo-last').disabled = !(s.editMode && s.undoStack.length);
   document.getElementById('db-fix-btn').disabled = !(s.editMode && s.loaded);
+  document.getElementById('db-deck-btn').disabled = !(s.editMode && s.loaded && sel);
 }
 
 // ---------- the in-cell editor ----------
@@ -12815,6 +12823,7 @@ function db_applyEdits(items) {
       }
       s.pending--;
       if (!s.pending) db_setStatus('✓ Saved ' + db_plural(changes.length, 'change') + ' · Ctrl+Z undoes it', 'ok');
+      db_toolsDataChanged();   // the other tools still hold the old values: offer "Update tools"
     } catch (err) {
       s.pending--;
       changes.slice(saved).forEach(function (c) { c.row[c.k] = c.old; c.row.hay = db_makeHay(c.row); });
@@ -13231,6 +13240,187 @@ async function db_openFixTools(startTab) {
   });
 }
 
+// ---------- Edit deck ----------
+// Changes one of a player's combos everywhere it was used in one match (or in one set of it):
+// the player's own combo column, plus WINNING COMBO on the battles that player won.
+const DB_MATCH_GAP_MS = 30 * 60 * 1000;   // same rule as the reports: a longer pause means a different match
+
+// Every battle of the match this row belongs to, oldest first. Same event and same two players (P1/P2 may be
+// swapped); a long pause, or the set number going back down, starts a new match (a rematch later in the event).
+function db_matchRows(rows, row) {
+  const pair = function (r) { return [db_canonName(r.p1), db_canonName(r.p2)].sort().join('\u0001'); };
+  const want = pair(row);
+  const all = rows.filter(function (r) { return r.event === row.event && pair(r) === want; }).sort(db_rowOrder);
+  let cur = [];
+  for (let i = 0; i < all.length; i++) {
+    const prev = all[i - 1];
+    if (prev && (Date.parse(all[i].ts) - Date.parse(prev.ts) > DB_MATCH_GAP_MS || parseInt(all[i].set, 10) < parseInt(prev.set, 10))) {
+      if (cur.indexOf(row) !== -1) return cur;
+      cur = [];
+    }
+    cur.push(all[i]);
+  }
+  return cur;
+}
+
+// The cells of one battle that hold this player's combo.
+function db_deckLabels(row, player) {
+  const out = [];
+  if (db_canonName(row.p1) === player) out.push('P1 COMBO');
+  else if (db_canonName(row.p2) === player) out.push('P2 COMBO');
+  if (db_canonName(row.winner) === player) out.push('WINNING COMBO');
+  return out;
+}
+
+// The player's combos in these battles, in slot order: [{ combo, battles }]
+function db_deckOf(rows, player) {
+  const map = new Map();
+  rows.forEach(function (row) {
+    const seen = new Set(db_deckLabels(row, player).map(function (l) { return db_getVal(row, l); }));
+    seen.forEach(function (v) {
+      if (!map.has(v)) map.set(v, { combo: v, battles: 0, slot: 99 });
+      const d = map.get(v);
+      d.battles++;
+      d.slot = Math.min(d.slot, parseInt(row.slot, 10) || 99);
+    });
+  });
+  return Array.from(map.values()).sort(function (a, b) { return (a.combo === '') - (b.combo === '') || a.slot - b.slot; });
+}
+
+// Tidies a typed combo: single spaces, and no ratchet on the blades that never have one.
+function db_tidyCombo(text) {
+  const v = String(text || '').trim().replace(/\s+/g, ' ');
+  if (!DB_NO_RATCHET_BLADES.some(function (b) { return v.indexOf(b + ' ') === 0; })) return v;
+  const p = db_ratchetParts(v);
+  return (p ? p.without : v).replace(/\s*\bNo Ratchet\b\s*/i, ' ').replace(/\s+/g, ' ').trim();
+}
+
+// Works out which cells would change; saves nothing. renames = Map of old combo -> new combo.
+function db_planDeck(rows, player, renames) {
+  const out = [];
+  rows.forEach(function (row) {
+    db_deckLabels(row, player).forEach(function (label) {
+      const cur = db_getVal(row, label);
+      const next = renames.get(cur);
+      if (next && next !== cur) out.push({ row: row, label: label, old: cur, value: next });
+    });
+  });
+  return out;
+}
+
+async function db_openDeckEditor() {
+  const s = db_state;
+  if (!s.editMode || !s.loaded || !s.sel || !s.filtered[s.sel.ar]) return;
+  if (s.editing) db_closeEditor(true);
+  const row = s.filtered[s.sel.ar];
+  const col = s.cols[s.sel.ac] ? s.cols[s.sel.ac].l : '';
+  const match = db_matchRows(s.rows, row);
+  const players = [db_canonName(row.p1), db_canonName(row.p2)];
+  const shownName = [row.p1, row.p2];
+  // open on the player whose cell was clicked
+  let who = 0;
+  if (/^P2/.test(col) || (/^WINN/.test(col) && db_canonName(row.winner) === players[1])) who = 1;
+
+  const sets = [];
+  match.forEach(function (r) { if (sets.indexOf(r.set) === -1) sets.push(r.set); });
+  const setRows = function (n) { return match.filter(function (r) { return r.set === n; }); };
+
+  // every combo used outside this match, most used first: suggestions while typing, and the spelling check
+  const inMatch = new Set(match);
+  const used = new Map();
+  s.rows.forEach(function (r) {
+    if (inMatch.has(r)) return;
+    [r.p1Combo, r.p2Combo].forEach(function (c) { if (c) used.set(c, (used.get(c) || 0) + 1); });
+  });
+  const suggestions = Array.from(used.keys()).sort(function (a, b) { return used.get(b) - used.get(a); }).slice(0, 500);
+
+  const html = '<div id="db-dk">' +
+    '<div class="db-dk-sub">' + db_esc(row.event) + '<br>' + db_esc(db_fmtTime(match[0].ts)) + ' · ' + db_plural(sets.length, 'set') + ' · ' + db_plural(match.length, 'battle') + '</div>' +
+    '<div class="db-m-tabs">' + shownName.map(function (n, i) { return '<button type="button" class="db-m-tab" data-who="' + i + '">' + db_esc(n) + '</button>'; }).join('') + '</div>' +
+    '<div class="db-m-grid"><label>Change in</label><select class="db-select" data-f="scope"><option value="all">The whole match (' + db_plural(match.length, 'battle') + ')</option>' +
+    sets.map(function (n, i) { return '<option value="' + i + '">Only set ' + db_esc(n || '(blank)') + ' (' + db_plural(setRows(n).length, 'battle') + ')</option>'; }).join('') + '</select></div>' +
+    '<div data-f="combos"></div>' +
+    '<datalist id="db-dk-list">' + suggestions.map(function (c) { return '<option value="' + db_esc(c) + '"></option>'; }).join('') + '</datalist>' +
+    '<div class="db-m-preview" data-f="preview"></div></div>';
+
+  let plan = [];
+  const drafts = [new Map(), new Map()];   // what was typed for each player: old combo -> new text
+  const v = await db_modal({
+    title: 'Edit deck', wide: true, html: html,
+    buttons: [{ label: 'Cancel', value: null }, { label: 'Save deck', value: true, primary: true }],
+    validate: function () { return plan.length > 0; },
+    onOpen: function (box) {
+      const root = box.querySelector('#db-dk');
+      const q = function (f) { return root.querySelector('[data-f="' + f + '"]'); };
+      const save = box.querySelector('[data-mb="1"]');
+      let deck = [];
+      const scoped = function () { const n = q('scope').value; return n === 'all' ? match : setRows(sets[parseInt(n, 10)]); };
+      const update = function () {
+        const rows = scoped();
+        plan = [];
+        players.forEach(function (p, i) {
+          const renames = new Map();
+          drafts[i].forEach(function (text, old) { const t = db_tidyCombo(text); if (t) renames.set(old, t); });
+          plan = plan.concat(db_planDeck(rows, p, renames));
+        });
+        const after = deck.map(function (d) { return drafts[who].has(d.combo) ? db_tidyCombo(drafts[who].get(d.combo)) : d.combo; });
+        deck.forEach(function (d, i) {
+          let note = '';
+          if (after[i] === '' && d.combo !== '') note = "A combo can't be blank, so this one will stay as it was.";
+          else if (after[i] !== d.combo) {
+            if (after.indexOf(after[i]) !== i || after.lastIndexOf(after[i]) !== i) note = 'This is the same as another combo in this deck. The two will become one.';
+            else if (!used.has(after[i])) note = 'No other match has this combo. Check the spelling before saving.';
+          }
+          root.querySelector('[data-note="' + i + '"]').textContent = note;
+        });
+        // one line per combo, however many battles it was in
+        const lines = new Map();
+        plan.forEach(function (c) {
+          const k = c.old + '\u0001' + c.value;
+          if (!lines.has(k)) lines.set(k, { old: c.old, value: c.value, rows: new Set() });
+          lines.get(k).rows.add(c.row);
+        });
+        q('preview').innerHTML = plan.length
+          ? '<div class="db-m-count">' + db_plural(new Set(plan.map(function (c) { return c.row; })).size, 'battle') + ' will change</div><div class="db-m-sample">' +
+            Array.from(lines.values()).map(function (L) {
+              return '<div><span class="o">' + db_esc(L.old || '(blank)') + '</span> <span class="a">→</span> <span class="n">' + db_esc(L.value) + '</span> <span class="a">· ' + db_plural(L.rows.size, 'battle') + '</span></div>';
+            }).join('') + '</div>'
+          : '<div class="db-m-count">Nothing changed yet</div>';
+        save.disabled = !plan.length;
+      };
+      const draw = function () {
+        root.querySelectorAll('[data-who]').forEach(function (b, i) { b.classList.toggle('on', i === who); });
+        deck = db_deckOf(scoped(), players[who]);
+        q('combos').innerHTML = deck.map(function (d, i) {
+          const val = drafts[who].has(d.combo) ? drafts[who].get(d.combo) : d.combo;
+          return '<div class="db-dk-row"><label for="db-dk-in' + i + '"><span>' + db_esc(d.combo || '(no combo recorded)') + '</span><span>' + db_plural(d.battles, 'battle') + '</span></label>' +
+            '<input class="db-input" id="db-dk-in' + i + '" data-i="' + i + '" list="db-dk-list" maxlength="200" autocomplete="off" autocapitalize="words" spellcheck="false" value="' + db_esc(val) + '">' +
+            '<div class="db-dk-note" data-note="' + i + '"></div></div>';
+        }).join('') || '<div class="db-m-none">No battles for this player here.</div>';
+        update();
+      };
+      // Kept on this window's own content, so nothing is left listening after it closes.
+      root.addEventListener('input', function (e) {
+        e.stopPropagation();
+        const i = e.target.getAttribute('data-i');
+        if (i === null) return;
+        const old = deck[parseInt(i, 10)].combo;
+        if (e.target.value === old) drafts[who].delete(old); else drafts[who].set(old, e.target.value);
+        update();
+      });
+      root.addEventListener('change', function (e) { e.stopPropagation(); if (e.target === q('scope')) draw(); });
+      root.addEventListener('click', function (e) {
+        e.stopPropagation();
+        const b = e.target.closest('[data-who]');
+        if (b) { who = parseInt(b.getAttribute('data-who'), 10); draw(); }
+      });
+      draw();
+    }
+  });
+  if (v !== true || !plan.length) return;
+  await db_applyEdits(plan.map(function (c) { return { row: c.row, label: c.label, value: c.value }; }));
+}
+
 // ---------- History window ----------
 async function db_openHistory() {
   const s = db_state;
@@ -13298,6 +13488,7 @@ function db_initEditing() {
   const s = db_state;
   document.getElementById('db-edit-toggle').addEventListener('change', function (e) { db_setEditMode(e.target.checked); });
   document.getElementById('db-fix-btn').addEventListener('click', function () { db_openFixTools(); });
+  document.getElementById('db-deck-btn').addEventListener('click', db_openDeckEditor);
   document.getElementById('db-del-rows').addEventListener('click', db_deleteSelectedRows);
   document.getElementById('db-del-event').addEventListener('click', db_deleteEventRows);
   document.getElementById('db-undo-last').addEventListener('click', db_undoLast);
