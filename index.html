@@ -15609,8 +15609,6 @@ function statsEnds(ctx, A, st, W, H) {
   drawT(ctx, `${pr.matchWinPct.toFixed(1)}% OF ROLL WINNERS WON THE MATCH`, COL_LEFT, baseline(ctx, dyy, 44));
   dyy += 44 + 14;
   labelText(ctx, `${pr.matchWins} OF ${pr.decided} FINISHED MATCHES`, COL_LEFT, dyy, 18, 2, MUTED);
-  setFont(ctx, 700, 18, BC);
-  labelText(ctx, '50%', COL_LEFT + (dw - (textW(ctx, '50%', 2) - 2)) / 2, dyy, 18, 2, MUTED);
 }
 
 // Slide 1 — the battle count is the hero, then three tiles. Spec v4 §4.
@@ -15628,9 +15626,9 @@ function statsNumbers(ctx, A, st) {
   labelText(ctx, 'ACROSS ALL SETS', hx, wordTop + wordH + gap, 22, 2, MUTED);
 
   const tiles = [
-    [String(st.players), 'PLAYERS', 'ON THE MAIN DAY'],
+    [String(st.players), 'PLAYERS', ''],
     [String(st.totalSets), 'SETS', 'FIRST TO 4 POINTS'],
-    [String(st.uniqueCombos), 'COMBOS', 'DIFFERENT BUILDS'],
+    [String(st.uniqueCombos), 'DIFFERENT COMBOS', ''],
   ];
   const gapX = 20, tw = (952 - gapX * 2) / 3, th = 236, top = 800;
   tiles.forEach(([n, lab, cap], k) => {
@@ -15641,7 +15639,7 @@ function statsNumbers(ctx, A, st) {
     const capTop = bottom - 20, labTop = capTop - 12 - 26, numTop = labTop - 12 - 120 * 0.9;
     bigText(ctx, n, x + 26, numTop, 120, '#FFFFFF');
     labelText(ctx, lab, x + 26, labTop, 26, 4, A.hex);
-    labelText(ctx, cap, x + 26, capTop, 20, 2, MUTED);
+    if (cap) labelText(ctx, cap, x + 26, capTop, 20, 2, MUTED);   // the rows stay level across the tiles even without a caption
   });
 }
 
