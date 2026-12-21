@@ -3398,6 +3398,26 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
 <div class="pg-main">
   <!-- ============ LEFT: inputs ============ -->
   <div>
+    <div class="card" id="pgEvCard">
+      <h2>Saved events</h2>
+      <div class="hint" style="margin:0 0 8px" id="pgEvNow"></div>
+      <label style="margin-top:0">Your saved events <span class="hint" style="display:inline;margin:0">(shared by every signed-in device)</span></label>
+      <div class="row">
+        <select id="pgEvList" class="grow" style="width:100%;box-sizing:border-box;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:8px 10px;font:inherit"></select>
+        <button id="pgEvLoad" class="primary">Open</button>
+        <button id="pgEvDelete">Delete</button>
+      </div>
+      <label>Save what's on screen as a new event</label>
+      <div class="row">
+        <input type="text" id="pgEvName" class="grow" maxlength="80" placeholder="e.g. Game Kastle Jan 4 (waiting on quotes)">
+        <button id="pgEvSaveNew">Save as new event</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="pgEvBlank">Start a blank event</button>
+      </div>
+      <div class="status" id="pgEvStatus"></div>
+    </div>
+
     <div class="card">
       <h2>Event</h2>
       <div id="pgFillBox" style="border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px;background:var(--panel2)">
@@ -14864,7 +14884,8 @@ while (state.players.length < PLACES.length) state.players.push(blankPlayer()); 
 const placeCount = () => state.fourth === true ? 4 : 3;
 const placeList = () => PLACES.slice(0, placeCount()).map((P, i) => i);
 let slot = 0;
-const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} };
+const saveLocal = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (e) {} };
+const save = () => { saveLocal(); evChanged(); };
 
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, '');
 const $ = (id) => document.getElementById(id);
@@ -14917,15 +14938,18 @@ async function getUrl(key) {
 }
 async function putImage(key, blob, meta = {}) {
   await imgSet(key, { blob, ...meta, at: Date.now() });
+  forgetImage(key);
+  evChanged();
+}
+function forgetImage(key) {
   bitmaps.delete(key);
   if (urls.get(key)) URL.revokeObjectURL(urls.get(key));
   urls.delete(key);
 }
 async function removeImage(key) {
   await imgDel(key);
-  bitmaps.delete(key);
-  if (urls.get(key)) URL.revokeObjectURL(urls.get(key));
-  urls.delete(key);
+  forgetImage(key);
+  evChanged();
 }
 const partKey = (name) => 'part:' + norm(name);
 const cxBitmaps = new Map();
@@ -16062,6 +16086,258 @@ $('venue').value = state.venue || '';
 $('venue').oninput = (e) => { state.venue = e.target.value; save(); scheduleRender(); };
 $('worker').oninput = (e) => { state.worker = e.target.value.trim().replace(/\/+$/, ''); save(); };
 const workerUrl = () => (state.worker || DEFAULT_WORKER).replace(/\/+$/, '');
+
+// ======================= saved events (online, signed-in staff devices only) =======================
+// An event = the per-event fields of `state` plus its pictures (player photos, Discord pictures, logo,
+// and part pictures added in this browser). Stored on the ncbl-podium Worker. Every call carries this
+// device's sign-in token from the site's password lock (db_getToken), which the Worker checks.
+// The open event is state.savedEvent = { id, name, imgAt: { key: at }, syncedAt, pending }; edits to it
+// save online by themselves a few seconds after each change. The browser copy keeps working offline.
+const EV_FIELDS = ['event', 'date', 'venue', 'region', 'city', 'players', 'fourth', 'postMode', 'playerStats', 'dataEvent'];
+const EV_SLOT_IMGS = ['photo:0', 'photo:1', 'photo:2', 'photo:3', 'avatar:0', 'avatar:1', 'avatar:2', 'avatar:3', 'logo'];
+var evTimer = null, evBusy = false, evDirty = false, evLoading = false, evList = [], evLastOk = 0, evArmed = { what: '', at: 0 };
+const evToken = () => { try { return typeof db_getToken === 'function' ? db_getToken() : ''; } catch (e) { return ''; } };
+const evToday = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const evClock = (t) => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+
+async function evFetch(path, opts = {}) {
+  const tok = evToken();
+  if (!tok) throw new Error('This device is not signed in to the tools site');
+  const r = await fetch(workerUrl() + '/podium/events' + path, { ...opts, cache: 'no-store', headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + tok } });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    throw new Error(j.error || (r.status === 404 ? 'The Worker does not have saved events yet' : 'Error ' + r.status));
+  }
+  return r;
+}
+// called by save(), putImage() and removeImage(): save the open event online soon
+function evChanged() {
+  if (typeof evLoading === 'undefined' || evLoading || !state.savedEvent) return;
+  evDirty = true;
+  if (!state.savedEvent.pending) { state.savedEvent.pending = true; saveLocal(); } // remembered across reloads
+  clearTimeout(evTimer);
+  evTimer = setTimeout(evSync, 2500);
+  evPaintNow();
+}
+function evPaintNow() {
+  const ev = state.savedEvent;
+  const el = $('pgEvNow'); if (!el) return;
+  el.textContent = '';
+  el.append('Working on: ');
+  const b = document.createElement('b'); b.style.color = 'var(--text)';
+  if (!ev) { b.textContent = 'not a saved event yet'; el.append(b, ' (only in this browser)'); return; }
+  b.textContent = ev.name; el.append(b);
+  el.append(' · ' + (evBusy ? 'saving online…' : evDirty ? 'changes not saved online yet' : evLastOk ? 'saved online at ' + evClock(evLastOk) : 'saved online'));
+}
+// pictures that belong with this event
+async function evImageKeys() {
+  const have = new Set((await imgAllKeys()).map(String));
+  const want = new Set(EV_SLOT_IMGS.filter((k) => have.has(k)));
+  for (const pl of state.players) for (const c of pl.combos) {
+    for (const key of Object.values(c.colors || {})) if (/^(part|color):/.test(String(key)) && have.has(key)) want.add(key);
+  }
+  for (const p of usedParts()) if (have.has(partKey(p.name))) want.add(partKey(p.name));
+  return [...want];
+}
+async function evSync() {
+  const ev = state.savedEvent;
+  if (!ev) return;
+  clearTimeout(evTimer); evTimer = null;
+  if (evBusy) { evDirty = true; evTimer = setTimeout(evSync, 1500); return; }
+  evBusy = true; evDirty = false; evPaintNow();
+  try {
+    const images = {};
+    ev.imgAt = ev.imgAt || {};
+    for (const k of await evImageKeys()) {
+      const rec = await imgGet(k);
+      if (!rec || !rec.blob) continue;
+      const at = rec.at || 1;
+      if (ev.imgAt[k] !== at) {
+        await evFetch(`/${ev.id}/img/${encodeURIComponent(k)}`, { method: 'PUT', headers: { 'Content-Type': rec.blob.type || 'image/png' }, body: rec.blob });
+        ev.imgAt[k] = at;
+      }
+      images[k] = at;
+    }
+    const body = { name: ev.name, state: Object.fromEntries(EV_FIELDS.map((f) => [f, state[f]])), images };
+    const done = await (await evFetch('/' + ev.id, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    if (state.savedEvent && state.savedEvent.id === ev.id) { ev.imgAt = images; ev.syncedAt = done.updatedAt || Date.now(); ev.pending = evDirty; saveLocal(); }
+    evLastOk = done.updatedAt || Date.now();
+  } catch (e) {
+    evDirty = true;
+    setStatus($('pgEvStatus'), 'Could not save online: ' + (e.message || 'no answer') + '. Your work is safe in this browser; it will try again.', 'err');
+    clearTimeout(evTimer); evTimer = setTimeout(evSync, 30000);
+  }
+  evBusy = false;
+  if (evDirty && !evTimer) evTimer = setTimeout(evSync, 1500);
+  evPaintNow();
+}
+async function evFlush() {
+  clearTimeout(evTimer); evTimer = null;
+  while (evBusy) await new Promise((r) => setTimeout(r, 200));
+  if (evDirty && state.savedEvent) await evSync();
+  if (evDirty && state.savedEvent) throw new Error('Your changes to “' + state.savedEvent.name + '” have not saved online yet');
+}
+async function evRefreshList(keep) {
+  const r = await evFetch('');
+  evList = (await r.json()).events || [];
+  const sel = $('pgEvList'); sel.textContent = '';
+  if (!evList.length) { const o = document.createElement('option'); o.value = ''; o.textContent = 'No saved events yet'; sel.append(o); }
+  for (const e of evList) {
+    const o = document.createElement('option'); o.value = e.id;
+    o.textContent = e.name + (e.date ? ' · ' + e.date : '') + (e.updatedAt ? ' · edited ' + new Date(e.updatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+    sel.append(o);
+  }
+  sel.value = keep || (state.savedEvent && state.savedEvent.id) || (evList[0] && evList[0].id) || '';
+}
+// The work on screen isn't a saved event and has something in it: leaving it would lose it.
+const evUnsavedWork = () => !state.savedEvent && (state.event || state.players.some((p) => p.name || p.combos.some((c) => c.blade)));
+// Two clicks within 8 seconds for anything that throws work away.
+function evConfirm(what, msg) {
+  if (evArmed.what === what && Date.now() - evArmed.at < 8000) { evArmed = { what: '', at: 0 }; return true; }
+  evArmed = { what, at: Date.now() };
+  setStatus($('pgEvStatus'), msg, 'err');
+  return false;
+}
+// Put event fields + pictures on screen. src = { state, images } or null for a blank event.
+async function evApply(src, idForImages) {
+  evLoading = true;
+  try {
+    const blank = { event: '', date: evToday(), venue: '', region: '', city: '', players: PLACES.map(() => blankPlayer()), fourth: false, postMode: state.postMode, playerStats: state.playerStats, dataEvent: '' };
+    for (const f of EV_FIELDS) state[f] = src && src.state[f] !== undefined ? src.state[f] : blank[f];
+    if (!Array.isArray(state.players)) state.players = blank.players;
+    while (state.players.length < PLACES.length) state.players.push(blankPlayer());
+    const images = (src && src.images) || {};
+    const have = new Set((await imgAllKeys()).map(String));
+    for (const k of EV_SLOT_IMGS) {
+      if (images[k]) {
+        const r = await evFetch(`/${idForImages}/img/${encodeURIComponent(k)}`);
+        await imgSet(k, { blob: await r.blob(), source: 'event', at: images[k] });
+        forgetImage(k);
+      } else if (have.has(k)) { await imgDel(k); forgetImage(k); }
+    }
+    // part pictures: only fetch the ones this browser doesn't already have
+    for (const k of Object.keys(images)) {
+      if (EV_SLOT_IMGS.includes(k) || have.has(k)) continue;
+      try {
+        const r = await evFetch(`/${idForImages}/img/${encodeURIComponent(k)}`);
+        await imgSet(k, { blob: await r.blob(), source: 'event', at: images[k] });
+        forgetImage(k);
+      } catch (e) { /* a missing part picture just falls back to the site's */ }
+    }
+    saveLocal();
+  } finally { evLoading = false; }
+  // repaint everything that shows event fields
+  $('event').value = state.event; $('date').value = state.date;
+  $('region').value = state.region || ''; $('city').value = state.city || ''; $('venue').value = state.venue || '';
+  paintFourth();
+  $('pgMode').value = postMode();
+  try { await loadColorIndex(); } catch (e) {}
+  view = 0;
+  selectSlot(0); refreshLogo(); refreshParts(); scheduleRender();
+}
+// On page load: send changes left over from last time, or pick up newer edits made on another device.
+async function evStartup() {
+  if (!evToken()) {   // the site is still locked: try again once this device is signed in
+    setStatus($('pgEvStatus'), 'Sign in to the tools site to see your saved events.', 'err');
+    setTimeout(() => evStartup().catch((e) => setStatus($('pgEvStatus'), 'Could not load saved events: ' + e.message, 'err')), 3000);
+    return;
+  }
+  setStatus($('pgEvStatus'), '');
+  await evRefreshList();
+  const ev = state.savedEvent;
+  if (!ev) return;
+  const online = evList.find((e) => e.id === ev.id);
+  if (ev.pending) { evDirty = true; await evSync(); return; }
+  if (!online) {
+    state.savedEvent = null; saveLocal(); evPaintNow();
+    setStatus($('pgEvStatus'), `“${ev.name}” was deleted on another device. What's on screen is still here in this browser.`, 'err');
+    return;
+  }
+  evLastOk = ev.syncedAt || 0; evPaintNow();
+  if ((online.updatedAt || 0) > (ev.syncedAt || 0)) {
+    const full = await (await evFetch('/' + ev.id)).json();
+    await evApply(full, ev.id);
+    state.savedEvent = { id: ev.id, name: full.name, imgAt: { ...(full.images || {}) }, syncedAt: full.updatedAt || 0 };
+    evDirty = false; evLastOk = full.updatedAt || 0; saveLocal(); evPaintNow();
+    setStatus($('pgEvStatus'), `Loaded the newest version of “${full.name}” (it was changed on another device).`, 'ok');
+  }
+}
+
+$('pgEvSaveNew').onclick = async () => {
+  const st = $('pgEvStatus');
+  const name = $('pgEvName').value.trim();
+  if (!name) { setStatus(st, 'Type a name for the event first.', 'err'); $('pgEvName').focus(); return; }
+  $('pgEvSaveNew').disabled = true; setStatus(st, 'Saving…');
+  const before = state.savedEvent;
+  try {
+    if (before) await evFlush().catch(() => {}); // finish saving the event that was open (best effort)
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    state.savedEvent = { id, name, imgAt: {} };
+    evDirty = true;
+    await evSync();
+    if (evDirty) throw new Error('see the message above');
+    saveLocal();
+    $('pgEvName').value = '';
+    await evRefreshList(id);
+    setStatus(st, `Saved as “${name}”. From now on your changes save to it by themselves.`, 'ok');
+  } catch (e) {
+    clearTimeout(evTimer); evTimer = null; evDirty = false;
+    state.savedEvent = before; saveLocal();
+    setStatus(st, 'Could not save: ' + (e.message || 'no answer from the Worker'), 'err');
+  }
+  evPaintNow();
+  $('pgEvSaveNew').disabled = false;
+};
+$('pgEvName').onkeydown = (e) => { if (e.key === 'Enter') $('pgEvSaveNew').click(); };
+$('pgEvLoad').onclick = async () => {
+  const st = $('pgEvStatus');
+  const id = $('pgEvList').value;
+  if (!id) { setStatus(st, 'There are no saved events to open yet.', 'err'); return; }
+  if (state.savedEvent && state.savedEvent.id === id && !evDirty) { setStatus(st, 'That event is already open.', 'ok'); return; }
+  if (evUnsavedWork() && !evConfirm('open:' + id, 'What\'s on screen isn\'t a saved event, so opening another one replaces it. Save it as a new event first, or click Open again to replace it.')) return;
+  $('pgEvLoad').disabled = true; setStatus(st, 'Opening…');
+  try {
+    await evFlush();
+    const ev = await (await evFetch('/' + id)).json();
+    await evApply(ev, id);
+    state.savedEvent = { id, name: ev.name, imgAt: { ...(ev.images || {}) }, syncedAt: ev.updatedAt || 0 };
+    evDirty = false; evLastOk = ev.updatedAt || 0;
+    saveLocal();
+    setStatus(st, `Opened “${ev.name}”.`, 'ok');
+  } catch (e) {
+    setStatus(st, 'Could not open it: ' + (e.message || 'no answer from the Worker'), 'err');
+  }
+  evPaintNow();
+  $('pgEvLoad').disabled = false;
+};
+$('pgEvBlank').onclick = async () => {
+  const st = $('pgEvStatus');
+  if (evUnsavedWork() && !evConfirm('blank', 'What\'s on screen isn\'t a saved event, so starting blank erases it. Save it as a new event first, or click again to erase it.')) return;
+  try { await evFlush(); } catch (e) { setStatus(st, e.message + '. Try again in a moment.', 'err'); return; }
+  state.savedEvent = null; evDirty = false;
+  try { await evApply(null); } catch (e) {}
+  saveLocal();
+  setStatus(st, 'Started a blank event. Fill it in, then use "Save as new event" to keep it.', 'ok');
+  evPaintNow();
+};
+$('pgEvDelete').onclick = async () => {
+  const st = $('pgEvStatus');
+  const id = $('pgEvList').value;
+  const e = evList.find((x) => x.id === id);
+  if (!e) { setStatus(st, 'Pick an event to delete.', 'err'); return; }
+  if (!evConfirm('del:' + id, `This deletes “${e.name}” for every device. Click Delete again to go ahead.`)) return;
+  try {
+    if (state.savedEvent && state.savedEvent.id === id) { clearTimeout(evTimer); evTimer = null; state.savedEvent = null; evDirty = false; saveLocal(); }
+    await evFetch('/' + id, { method: 'DELETE' });
+    await evRefreshList();
+    setStatus(st, `Deleted “${e.name}”. Anything still on screen stays in this browser.`, 'ok');
+  } catch (x) {
+    setStatus(st, 'Could not delete: ' + (x.message || 'no answer from the Worker'), 'err');
+  }
+  evPaintNow();
+};
+// save before the tab closes if we can (best effort)
+window.addEventListener('pagehide', () => { if (evDirty && state.savedEvent) evSync(); });
 
 function setStatus(el, msg, kind) { el.textContent = msg || ''; el.className = 'status' + (kind ? ' ' + kind : ''); }
 
@@ -17500,6 +17776,8 @@ window.pd_getPartPicture = async (name, type = 'blade') => {
   refreshLogo();
   refreshParts();
   checkAdminStatus(true);
+  evPaintNow();
+  evStartup().catch((e) => setStatus($('pgEvStatus'), 'Could not load saved events: ' + e.message, 'err'));
   // small hook for checking the app from the browser console / tests
   window.podiumDebug = { fixBlob, colorsOf, partDefault, setPartDefault, openFraming, renderSlide, ensureFonts, putImage, hits: () => previewHits, frame: (i) => state.players[i].frame };
   document.fonts.ready.then(scheduleRender);
