@@ -5443,9 +5443,24 @@ function ph_computePlayerStats(playerName,rows){
     return{name,sw,sl,battles:tot,w:d.w,l:d.l,winPct:tot>0?d.w/tot*100:0,ppb:tot>0?(d.ptsW-d.ptsL)/tot:0};
   }).sort((a,b)=>a.name.localeCompare(b.name));
 
+  // Die roll: the player who holds pick priority won the roll. Priority is marked on the first
+  // set's rows only, so look for it anywhere in each match. Matches with no marker are left out.
+  const rollSeen={};
+  myRows.forEach(r=>{
+    if(r.p1Priority!==true&&r.p1Priority!==false)return;
+    const mk=r.tournament+'|||'+r.match;
+    if(rollSeen[mk]!==undefined)return;
+    const holder=(r.p1Priority?r.p1:r.p2).toLowerCase();
+    rollSeen[mk]=(holder===pLow);
+  });
+  const rollMatches=Object.keys(rollSeen).length;
+  const rollWins=Object.values(rollSeen).filter(Boolean).length;
+
   const battles=w+l;
   return{
     name:playerName,battles,w,l,ptsW,ptsL,
+    rollMatches,rollWins,
+    rollWinPct:rollMatches>0?rollWins/rollMatches*100:null,
     winPct:battles>0?w/battles*100:0,
     ppb:battles>0?(ptsW-ptsL)/battles:0,
     setW,setL,
@@ -5611,6 +5626,7 @@ function ph_renderRankings(){
       battles:d=>d.battles,winpct:d=>d.winPct,ppb:d=>d.ppb,
       name:d=>d.name,tournaments:d=>d.tournaments.length,
       record:d=>d.setW,
+      rollpct:d=>d.rollWinPct===null?-1:d.rollWinPct,
     };
     const fn=v[ph_RANK_SORT]||v.battles;
     if(ph_RANK_SORT==='name')return dir*a.name.localeCompare(b.name);
@@ -5625,6 +5641,7 @@ function ph_renderRankings(){
     {key:'record',label:'MATCH W–L',sortable:true,w:'90px'},
     {key:'winpct',label:'WIN %',sortable:true,w:'80px'},
     {key:'ppb',label:'PPB',sortable:true,w:'70px'},
+    {key:'rollpct',label:'DIE ROLL WIN %',sortable:true,w:'110px'},
     {key:'topCombo',label:'TOP COMBO',sortable:false,align:'left'},
   ];
 
@@ -5647,6 +5664,7 @@ function ph_renderRankings(){
       <td class="wl" style="text-align:right">${d.setW}–${d.setL}</td>
       <td class="wp ${wpClass}">${d.winPct.toFixed(1)}%</td>
       <td class="ppb ${ppbClass}">${d.ppb>=0?'+':''}${d.ppb.toFixed(2)}</td>
+      <td class="num" style="text-align:right" title="${d.rollMatches>0?d.rollWins+' of '+d.rollMatches+' matches with a recorded die roll':'No die roll recorded'}">${d.rollWinPct===null?'—':d.rollWinPct.toFixed(1)+'%'}</td>
       <td style="color:var(--muted);font-size:12px;max-width:220px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ph_esc(d.topCombo)}</td>
     </tr>`;
   }).join('');
@@ -5663,7 +5681,7 @@ function ph_renderRankings(){
       <button class="sort-btn dir-btn" onclick="ph_toggleRankDir()">${ph_RANK_DIR==='desc'?'↓ HI–LO':'↑ LO–HI'}</button>
     </div>
     <div class="tbl-wrap">
-      <table class="tbl"><thead><tr>${hdr}</tr></thead><tbody>${trs||'<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--muted);font-family:\'IBM Plex Mono\',monospace;font-size:10px">No players found</td></tr>'}</tbody></table>
+      <table class="tbl"><thead><tr>${hdr}</tr></thead><tbody>${trs||'<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--muted);font-family:\'IBM Plex Mono\',monospace;font-size:10px">No players found</td></tr>'}</tbody></table>
     </div>`;
 }
 
