@@ -2829,6 +2829,16 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-cards .cd-file{position:absolute;width:1px;height:1px;opacity:0}
   #tool-cards .cd-msg{font-size:13px;line-height:1.4;color:var(--muted);margin-top:8px;min-height:18px}
   #tool-cards .cd-msg.cd-bad{color:var(--danger)}
+  #tool-cards h3{font-size:17px;font-weight:700;margin-top:32px}
+  #tool-cards .cd-field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)}
+  #tool-cards .cd-input{background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font:500 14px 'Barlow',sans-serif;min-width:200px}
+  #tool-cards .cd-events{margin-top:16px}
+  #tool-cards .cd-events summary{cursor:pointer;font-weight:600;font-size:14px}
+  #tool-cards .cd-event{display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid var(--border);max-width:760px;font-size:14px}
+  #tool-cards .cd-event label{display:flex;align-items:center;gap:8px;flex:1;cursor:pointer}
+  #tool-cards .cd-event span{color:var(--muted);font-size:13px}
+  #tool-cards .cd-missing{border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:16px;font-size:14px;line-height:1.5}
+  #tool-cards .cd-missing ul{margin:8px 0 0 18px}
 
 </style>
 </head>
@@ -17818,8 +17828,9 @@ window.pd_getPartPicture = async (name, type = 'blade') => {
 // CARDS — printable player cards (prefix cd_). The design is drawn by cards/cards.js
 // (window.NCBLCards) and must stay exactly as approved. This tab only feeds it data and
 // pictures, shows it smaller, and saves print files.
-// For now it shows the four approved sample cards. The sample photo is NOT in this public
-// repository on purpose: choose a photo in the tab. It stays on the device.
+// The top half makes a real player's cards from the shared battle data; the four approved samples
+// are below it. The sample photo is NOT in this public repository on purpose: choose a photo in the
+// tab. It stays on the device.
 // ═══════════════════════════════════════════════════════════════════════════
 const CD_ART = 'cards/art/';
 const CD_BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';   // see-through dot, stands in until a photo is chosen
@@ -17959,6 +17970,335 @@ function CdCard({ sample, fontsReady }) {
   );
 }
 
+// ── REAL PLAYERS ──────────────────────────────────────────────────────────────
+// A number that is missing is never guessed: the card is not drawn and the tab says what is missing.
+const CD_MIN_EVENTS = 3;            // "Top %" compares players with at least this many of the season's events (Leaf, 2026-12-22)
+const CD_STORE = 'ncblast_cards_season';
+// Season 7, ticked until staff change the list: first to last event, without the one where BLAST broke midway.
+const CD_SEASON7 = { name: 'Season 7', from: '9/5 Bursting Kick', to: 'EQ 2', leaveOut: /sunset\s*#?\s*11\b/i };
+const CD_NO_BIT = ['Turbo', 'Operate'];   // ratchets with the bit built in
+// Finished artwork per blade. A blade that is not here has no approved colors yet.
+const CD_BLADES = {
+  'cobalt dragoon': { theme: 'cobalt', dots: 'cobalt-dragoon-dots-blue.png', back: 'cobalt-dragoon-back-red.png', winnerDots: 'cobalt-dragoon-dots-gold.png' },
+  'wizard rod': { theme: 'wizard', dots: 'wizard-rod-dots-color.png', back: 'wizard-rod-back-red.png' }
+};
+const CD_PARTS = { 'cobalt dragoon': 'cobalt-dragoon.png', '9-60': '9-60.png', 'elevate': 'elevate.png' };   // cleaned-up part pictures made for the cards
+const CD_LINE1 = { sets: 'of sets won', ppb: 'points per battle', matches: 'of matches won', battles: 'of battles won' };
+
+const cd_low = v => String(v == null ? '' : v).trim().toLowerCase();
+const cd_pct = v => rg_round1(v * 100).toFixed(1) + '%';
+const cd_ppb = v => { const n = rg_round2(v); return (n < 0 ? '−' : '+') + Math.abs(n).toFixed(2); };
+const cd_place = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'));
+function cd_date(ms) { return ms ? new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' }) : ''; }
+
+// "Cobalt Dragoon 9-60 Elevate" -> its three parts. Blades without a ratchet and ratchets without a bit leave that part empty.
+function cd_splitCombo(name) {
+  const words = String(name || '').trim().split(/\s+/);
+  const at = words.findIndex((w, i) => i > 0 && (/^[A-Z]?\d*-\d+$/.test(w) || CD_NO_BIT.includes(w)));
+  if (at > 0) return { blade: words.slice(0, at).join(' '), ratchet: words[at], bit: words.slice(at + 1).join(' ') };
+  const blade = DB_NO_RATCHET_BLADES.find(b => cd_low(name).startsWith(cd_low(b) + ' '));
+  return blade ? { blade, ratchet: '', bit: String(name).trim().slice(blade.length).trim() } : { blade: String(name || '').trim(), ratchet: '', bit: '' };
+}
+
+// Every event in the data, oldest first. Marked test events are left out.
+function cd_eventList(rows) {
+  const first = new Map();
+  rows.forEach(r => window.NCBLAST_EVENT_ORDER.note(first, r.Tournament, r.Timestamp));
+  return [...new Set(rows.map(r => (r.Tournament || '').trim()).filter(Boolean))]
+    .filter(n => !window.NCBLAST_TESTS.isTest(n))
+    .map(name => ({ name, first: first.get(name) || 0 }))
+    .sort((a, b) => a.first - b.first || a.name.localeCompare(b.name));
+}
+function cd_season7(events) {
+  const a = events.find(e => cd_low(e.name) === cd_low(CD_SEASON7.from)), b = events.find(e => cd_low(e.name) === cd_low(CD_SEASON7.to));
+  if (!a || !b) return [];
+  return events.filter(e => e.first >= a.first && e.first <= b.first && !CD_SEASON7.leaveOut.test(e.name)).map(e => e.name);
+}
+
+// Adds up a whole season for everyone. The counting rules are the Player Report's (rg_computeStats, rg_applyByes):
+// points come from the finish type, a set goes to whoever reaches 4, and a Swiss bye is a match win.
+function cd_seasonStats(rows, eventNames, links) {
+  const players = new Map();
+  const blank = () => ({ w: 0, l: 0, pts: 0, setW: 0, setL: 0, matchW: 0, matchL: 0 });
+  const wanted = new Set(eventNames), byEvent = new Map();
+  rows.forEach(r => {
+    const t = (r.Tournament || '').trim();
+    if (!wanted.has(t)) return;
+    if (!byEvent.has(t)) byEvent.set(t, []);
+    byEvent.get(t).push(r);
+  });
+  byEvent.forEach((evRows, event) => {
+    const keys = rg_buildMatchKeyMap(evRows);
+    const sets = new Map();
+    evRows.forEach(r => {
+      const ft = (r.FinishType || '').trim();
+      if ((ft === 'LER Strike' || ft === 'Launch Error') && parseInt(r.Points || '0', 10) === 0) return;
+      const names = [(r.P1 || '').trim(), (r.P2 || '').trim()], low = names.map(cd_low), win = low.indexOf(cd_low(r.Winner));
+      if (!low[0] || !low[1] || win < 0) return;   // no clear winner recorded: not counted for either player
+      const pts = rg_finishPtsR(r), match = rg_getMatchKey(r, keys);
+      const setKey = match + '|||' + parseInt(r.Set || '0', 10);
+      names.forEach((name, i) => {
+        let p = players.get(low[i]);
+        if (!p) players.set(low[i], p = { ...blank(), spellings: {}, combos: new Map(), events: new Map() });
+        p.spellings[name] = (p.spellings[name] || 0) + 1;
+        let e = p.events.get(event);
+        if (!e) p.events.set(event, e = blank());
+        const won = i === win, combo = ((won && r.WinnerCombo) || (i ? r.P2Combo : r.P1Combo) || '').trim();
+        const add = [p, e];
+        if (combo) {
+          let c = p.combos.get(combo);
+          if (!c) p.combos.set(combo, c = { ...blank(), name: combo, first: Date.parse(r.Timestamp) || 0 });
+          c.first = Math.min(c.first, Date.parse(r.Timestamp) || 0);
+          add.push(c);
+        }
+        add.forEach(x => { if (won) { x.w++; x.pts += pts; } else { x.l++; x.pts -= pts; } });
+        const k = low[i] + '|||' + setKey;
+        if (!sets.has(k)) sets.set(k, { p, e, m: low[i] + '|||' + match, my: 0, op: 0 });
+        sets.get(k)[won ? 'my' : 'op'] += pts;
+      });
+    });
+    const matches = new Map();
+    sets.forEach(s => {
+      const r = s.my >= 4 ? 'W' : s.op >= 4 ? 'L' : '';
+      if (!r) return;   // unfinished set
+      s.p['set' + r]++; s.e['set' + r]++;
+      if (!matches.has(s.m)) matches.set(s.m, { p: s.p, e: s.e, W: 0, L: 0 });
+      matches.get(s.m)[r]++;
+    });
+    matches.forEach(m => { const r = m.W > m.L ? 'W' : m.L > m.W ? 'L' : ''; if (r) { m.p['match' + r]++; m.e['match' + r]++; } });
+    const rec = links[event];
+    if (rec && rec.byes && typeof rec.byes === 'object') Object.keys(rec.byes).forEach(k => {
+      const p = players.get(cd_low(k)), e = p && p.events.get(event);
+      if (!e || !Array.isArray(rec.byes[k])) return;
+      const n = new Set(rec.byes[k].filter(x => Number.isInteger(x) && x >= 1 && x <= (rec.swissRounds || 5))).size;
+      p.matchW += n; e.matchW += n;
+    });
+  });
+  const rate = (w, l) => w + l ? w / (w + l) : null;
+  players.forEach(p => {
+    p.name = Object.entries(p.spellings).sort((a, b) => b[1] - a[1])[0][0];
+    p.values = { sets: rate(p.setW, p.setL), ppb: p.w + p.l ? p.pts / (p.w + p.l) : null, matches: rate(p.matchW, p.matchL), battles: rate(p.w, p.l) };
+  });
+  // "Top X%": where the player stands among everyone with enough events, rounded up. Ties share the better place.
+  const pool = [...players.values()].filter(p => p.events.size >= CD_MIN_EVENTS);
+  players.forEach(p => {
+    p.top = {};
+    if (p.events.size < CD_MIN_EVENTS) return;
+    Object.keys(p.values).forEach(k => {
+      const all = pool.filter(q => q.values[k] !== null);
+      if (p.values[k] !== null) p.top[k] = Math.max(1, Math.ceil((1 + all.filter(q => q.values[k] > p.values[k] + 1e-9).length) / all.length * 100));
+    });
+  });
+  return { players, poolSize: pool.length };
+}
+
+// Final place at one event, from the saved Challonge record: { place, of } or { missing: 'why' }.
+function cd_finish(event, playerLow, links) {
+  const list = links[event] && Array.isArray(links[event].placements) ? links[event].placements.filter(p => p && p.name && p.finalRank) : [];
+  if (!list.length) return { missing: 'No finishing places saved for ' + event + '. Link it to Challonge in the Player Report tab.' };
+  const me = list.find(p => cd_low(p.name) === playerLow);
+  return me ? { place: Number(me.finalRank), of: list.length } : { missing: 'This player is not in the Challonge results for ' + event + '. The name may be spelled differently there.' };
+}
+
+// Everything the cards need for one player, plus a plain list of what is missing for each card.
+function cd_playerCards(p, season, events, links, pics) {
+  const low = cd_low(p.name), short = n => (season.short[n] || '').trim() || n;
+  const all = [], front = [], back = [], winner = [];
+  if (!season.name.trim()) all.push('The season needs a name.');
+  if (!/^[\x20-\x7E\u00A1-\u00FF]+$/.test(p.name)) all.push('The name has letters the card lettering does not include.');
+  const combo = [...p.combos.values()].sort((a, b) => (b.w + b.l) - (a.w + a.l) || a.first - b.first)[0];
+  if (!combo) all.push('No combo is recorded for this player.');
+  const parts = combo ? cd_splitCombo(combo.name) : { blade: '', ratchet: '', bit: '' };
+  const art = CD_BLADES[cd_low(parts.blade)];
+  if (combo && !art) [front, winner].forEach(x => x.push('No approved colors and artwork yet for ' + parts.blade + '.'));
+  if (art && !art.winnerDots) winner.push('No gold winner artwork yet for ' + parts.blade + '.');
+  const labels = [['sets', 'Sets won'], ['ppb', 'Points per battle'], ['matches', 'Matches won'], ['battles', 'Battles won']];
+  let stats = null;
+  if (p.events.size < CD_MIN_EVENTS) [front, back].forEach(x => x.push('"Top %" needs ' + CD_MIN_EVENTS + ' events this season. This player has ' + p.events.size + '.'));
+  else if (labels.some(([k]) => p.top[k] === undefined)) [front, back].forEach(x => x.push('Not enough finished sets or matches to work out: ' + labels.filter(([k]) => p.top[k] === undefined).map(l => l[1].toLowerCase()).join(', ') + '.'));
+  else stats = labels.map(([key, label]) => ({ key, label, value: key === 'ppb' ? cd_ppb(p.values.ppb) : cd_pct(p.values[key]), topPercent: p.top[key] }));
+  const wins = [];
+  const table = events.filter(e => p.events.has(e.name)).map(e => {
+    const x = p.events.get(e.name), f = cd_finish(e.name, low, links), date = cd_date(e.first);
+    if (f.missing) back.push(f.missing);
+    if (!date) back.push('No date recorded for ' + e.name + '.');
+    if (f.place === 1) wins.push({ event: e.name, title: short(e.name), of: f.of, date });
+    return { event: short(e.name), date, finish: f.missing ? '' : cd_place(f.place) + ' of ' + f.of, battlesWon: cd_pct(x.w / (x.w + x.l)), ppb: cd_ppb(x.pts / (x.w + x.l)), won: f.place === 1 };
+  });
+  [['ratchet', 'The card back has a fixed spot for a ratchet and this combo has none. The design file needs a small change first.'], ['bit', 'The card back has a fixed spot for a bit and this combo has none. The design file needs a small change first.']]
+    .forEach(([k, why]) => { if (combo && !parts[k]) back.push(why); });
+  ['blade', 'ratchet', 'bit'].forEach(k => { if (parts[k] && pics && pics[k] === null) (k === 'blade' ? [front, back, winner] : [back]).forEach(x => x.push('No picture found for ' + parts[k] + '.')); });
+  const best = stats && window.NCBLCards.pickBestStat(stats), bestStat = stats && stats.find(s => s.key === best);
+  const base = {
+    name: p.name, season: season.name.trim(), record: p.matchW + '–' + p.matchL, cardNumber: '[NO.]',
+    combo: { ...parts, ppb: combo ? cd_ppb(combo.pts / (combo.w + combo.l)) : '' },
+    stats, bestStat: best, events: table, seasonTotals: { battlesWon: cd_pct(p.values.battles), ppb: cd_ppb(p.values.ppb) },
+    art: { logo: CD_ART + 'ncbl-logo.png', ...(pics || {}) }
+  };
+  return { base, parts, art, wins, comboBattles: combo ? combo.w + combo.l : 0,
+    label: bestStat && { big: bestStat.value, line1: CD_LINE1[best], line2: 'Top ' + bestStat.topPercent + '% in the league' },
+    missing: { front: all.concat(front), back: all.concat(back), winner: all.concat(winner) } };
+}
+
+// The combo's part pictures: the ones made for the cards when they exist, otherwise the same pictures the Podium uses.
+// undefined while loading, null when there is none.
+function useCdPictures(parts) {
+  const [pics, setPics] = React.useState({ key: '', got: null });
+  const key = [parts.blade, parts.ratchet, parts.bit].join('|');
+  React.useEffect(() => {
+    let live = true; const made = [];
+    Promise.all(['blade', 'ratchet', 'bit'].map(async type => {
+      const name = parts[type];
+      if (!name) return [type, ''];
+      if (CD_PARTS[cd_low(name)]) return [type, CD_ART + CD_PARTS[cd_low(name)]];
+      const blob = typeof window.pd_getPartPicture === 'function' ? await rg_withTimeout(window.pd_getPartPicture(name, type).catch(() => null), 15000) : null;
+      if (!blob) return [type, null];
+      const url = URL.createObjectURL(blob); made.push(url);
+      return [type, url];
+    })).then(list => { if (live) setPics({ key, got: Object.fromEntries(list) }); });
+    return () => { live = false; made.forEach(u => URL.revokeObjectURL(u)); };
+  }, [key]);
+  return pics.key === key ? pics.got : null;
+}
+
+// One real card, or the list of what is missing.
+function CdFace({ id, title, html, missing, waiting, fontsReady, children }) {
+  const box = React.useRef(null);
+  const [wide, setWide] = React.useState([]);
+  React.useLayoutEffect(() => {
+    if (!fontsReady || !box.current) return;
+    window.NCBLCards.fitCard(box.current);
+    const long = [...box.current.querySelectorAll('.ncbl-log tbody th')].filter(t => {
+      const text = document.createRange(); text.selectNodeContents(t);
+      const cell = t.getBoundingClientRect();
+      return text.getBoundingClientRect().right > cell.right - cell.width * 0.03;   // keep a small gap before the date
+    }).map(t => t.textContent);
+    setWide(old => old.join('|') === long.join('|') ? old : long);
+  }, [html, fontsReady]);
+  return (
+    <div className="cd-item" data-cd-face={id}>
+      <div className="cd-name">{title}</div>
+      {missing.length > 0
+        ? <div className="cd-missing"><strong>This card can't be made yet.</strong><ul>{missing.map((m, i) => <li key={i}>{m}</li>)}</ul></div>
+        : waiting ? <div className="cd-missing">Loading pictures…</div>
+        : <div className="cd-view"><div className="cd-scale" ref={box} dangerouslySetInnerHTML={{ __html: html }} /></div>}
+      {missing.length === 0 && children}
+      {missing.length === 0 && wide.length > 0 && <div className="cd-msg cd-bad">Too long for the card: {wide.join(', ')}. Give it a shorter name in the event list above.</div>}
+    </div>
+  );
+}
+
+function CdPick({ label, onPick }) {
+  function choose(e) {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const url = URL.createObjectURL(file), test = new Image();
+    test.onload = () => onPick(url, '');
+    test.onerror = () => { URL.revokeObjectURL(url); onPick('', 'That file is not a picture this browser can open.'); };
+    test.src = url;
+  }
+  return <label className="cd-btn">{label}<input className="cd-file" type="file" accept="image/*" onChange={choose} /></label>;
+}
+
+function CdPlayerCards({ player, season, events, links, fontsReady }) {
+  const first = React.useMemo(() => cd_playerCards(player, season, events, links, null), [player, season, events, links]);
+  const pics = useCdPictures(first.parts);
+  const d = React.useMemo(() => cd_playerCards(player, season, events, links, pics), [player, season, events, links, pics]);
+  const [own, setOwn] = React.useState({ photo: '', avatar: '', gold: '' });   // pictures chosen on this device
+  const [msg, setMsg] = React.useState('');
+  const pick = k => (url, problem) => { setMsg(problem); if (url) setOwn(o => { if (o[k]) URL.revokeObjectURL(o[k]); return { ...o, [k]: url }; }); };
+  const art = d.art, waiting = !pics;
+  const draw = (list, fn) => (list.length || waiting ? '' : fn());
+  const front = draw(d.missing.front, () => window.NCBLCards.renderFront({ ...d.base, type: own.photo ? 'base' : 'nophoto', theme: art.theme, label: d.label,
+    art: { ...d.base.art, photo: own.photo, avatar: own.avatar, bladeDots: CD_ART + art.dots, bladeBack: CD_ART + art.back } }));
+  const back = draw(d.missing.back, () => window.NCBLCards.renderBack(d.base));
+  return (
+    <div>
+      <p className="cd-note">Top combo: {d.base.combo.blade} {d.base.combo.ratchet} {d.base.combo.bit}, used in {d.comboBattles} battles. Print downloads for real players are off until card numbers are decided.</p>
+      {d.base.events.length > 8 && <p className="cd-msg">This player has {d.base.events.length} events, so the table on the back will print very small.</p>}
+      {msg && <p className="cd-msg cd-bad" role="alert">{msg}</p>}
+      <div className="cd-list">
+        <CdFace id="front" title="Front" html={front} missing={d.missing.front} waiting={waiting} fontsReady={fontsReady}>
+          <div className="cd-row"><CdPick label={own.photo ? 'Change photo' : 'Choose cut-out photo'} onPick={pick('photo')} />{!own.photo && <CdPick label={own.avatar ? 'Change Discord picture' : 'Choose Discord picture'} onPick={pick('avatar')} />}</div>
+          {!own.photo && !own.avatar && <div className="cd-msg">Needs a cut-out photo (paper edge already added) or a Discord picture.</div>}
+        </CdFace>
+        <CdFace id="back" title="Back" html={back} missing={d.missing.back} waiting={waiting} fontsReady={fontsReady} />
+        {d.wins.map(w => (
+          <CdFace key={w.event} id="winner" title={'Winner front: ' + w.event} missing={d.missing.winner} waiting={waiting} fontsReady={fontsReady}
+            html={draw(d.missing.winner, () => window.NCBLCards.renderFront({ ...d.base, type: 'winner', theme: 'winner', printRun: w.of,
+              label: { isPlace: true, big: '1st', line1: w.title, line2: 'of ' + w.of + ' players, ' + w.date },
+              art: { ...d.base.art, photo: own.gold || CD_BLANK, bladeDots: CD_ART + art.winnerDots } }))}>
+            <div className="cd-row"><CdPick label={own.gold ? 'Change photo' : 'Choose gold-edge photo'} onPick={pick('gold')} /></div>
+            {!own.gold && <div className="cd-msg">Needs a cut-out photo with the gold paper edge.</div>}
+          </CdFace>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CdSeason({ fontsReady }) {
+  const [, redraw] = React.useReducer(n => n + 1, 0);
+  const [rows, setRows] = React.useState(() => window.SHARED_CSV.text ? tr_parseCSV(window.SHARED_CSV.text) : []);
+  const [saved, setSaved] = React.useState(() => {
+    try { const s = JSON.parse(localStorage.getItem(CD_STORE)); if (s && Array.isArray(s.events)) return { name: String(s.name || ''), events: s.events, short: s.short || {} }; } catch (e) { /* start fresh */ }
+    return { name: CD_SEASON7.name, events: null, short: {} };
+  });
+  const [who, setWho] = React.useState('');
+  React.useEffect(() => {
+    window.SHARED_CSV_LISTENERS.push(text => setRows(text ? tr_parseCSV(text) : []));
+    window.NCBLAST_TESTS.onChange(redraw);
+    // The Challonge records load on their own, and staff can add one in the Player Report tab.
+    const tab = document.querySelector('.shell-tab[data-tool="cards"]');
+    tab.addEventListener('click', redraw);
+    const wait = setInterval(() => { if (rg_CHALLONGE_LINKS_LOADED) { clearInterval(wait); redraw(); } }, 500);
+    return () => { tab.removeEventListener('click', redraw); clearInterval(wait); };
+  }, []);
+  const links = rg_CHALLONGE_LINKS, linkMark = Object.keys(links).map(k => k + ((links[k] && links[k].fetchedAt) || '')).join('|');
+  const tests = window.NCBLAST_TESTS.list().join('|');
+  const events = React.useMemo(() => cd_eventList(rows), [rows, tests]);
+  const chosen = React.useMemo(() => { const on = new Set(saved.events || cd_season7(events)); return events.filter(e => on.has(e.name)); }, [events, saved.events]);
+  const stats = React.useMemo(() => cd_seasonStats(rows, chosen.map(e => e.name), links), [rows, chosen, links, linkMark]);
+  const list = React.useMemo(() => [...stats.players.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name)), [stats]);
+  function change(part) {
+    const next = { ...saved, events: saved.events || chosen.map(e => e.name), ...part };
+    setSaved(next);
+    try { localStorage.setItem(CD_STORE, JSON.stringify(next)); } catch (e) { /* the choice just isn't remembered */ }
+  }
+  function tick(name, on) { const now = chosen.map(e => e.name).filter(n => n !== name); change({ events: on ? now.concat(name) : now }); }
+  if (!rows.length) return <p className="cd-note">Waiting for the battle data. It loads by itself after you sign in.</p>;
+  const player = stats.players.get(who);
+  const option = ([k, p]) => <option key={k} value={k}>{p.name} ({p.events.size} {p.events.size === 1 ? 'event' : 'events'})</option>;
+  return (
+    <div>
+      <div className="cd-row">
+        <label className="cd-field">Season name on the card<input className="cd-input" value={saved.name} maxLength={16} onChange={e => change({ name: e.target.value })} /></label>
+        <label className="cd-field">Player<select className="cd-input" id="cd-player" value={player ? who : ''} onChange={e => setWho(e.target.value)}>
+          <option value="">Choose a player…</option>
+          <optgroup label={CD_MIN_EVENTS + ' or more events'}>{list.filter(x => x[1].events.size >= CD_MIN_EVENTS).map(option)}</optgroup>
+          <optgroup label="Fewer events (no Top %)">{list.filter(x => x[1].events.size < CD_MIN_EVENTS).map(option)}</optgroup>
+        </select></label>
+      </div>
+      <details className="cd-events">
+        <summary>Season events: {chosen.length} chosen</summary>
+        <p className="cd-note">Tick the events that make up the season. If a name is too long for the card, type a shorter one next to it. Your choices are saved on this device.</p>
+        {events.slice().reverse().map(e => {
+          const on = chosen.includes(e);
+          return (
+            <div className="cd-event" key={e.name}>
+              <label><input type="checkbox" checked={on} onChange={x => tick(e.name, x.target.checked)} /> {e.name} <span>{cd_date(e.first)}</span></label>
+              {on && <input className="cd-input" aria-label={'Shorter name for ' + e.name} placeholder="Shorter name (optional)" value={saved.short[e.name] || ''} onChange={x => change({ short: { ...saved.short, [e.name]: x.target.value } })} />}
+            </div>
+          );
+        })}
+      </details>
+      <p className="cd-msg">{chosen.length ? '"Top %" compares the ' + stats.poolSize + ' players with ' + CD_MIN_EVENTS + ' or more of these events. A bye counts as a match win, the same as in Player Report.' : 'No events are chosen yet. Open "Season events" and tick them.'}</p>
+      {player && <CdPlayerCards key={who} player={player} season={saved} events={chosen} links={links} fontsReady={fontsReady} />}
+    </div>
+  );
+}
+
 function CdTab() {
   const samples = React.useMemo(cd_samples, []);
   const [fontsReady, setFontsReady] = React.useState(false);
@@ -17969,8 +18309,11 @@ function CdTab() {
   return (
     <div className="cd-app">
       <h2>PLAYER CARDS</h2>
-      <p className="cd-note">These are the four sample cards. Real player stats come in the next step. Photos you choose stay on this device. Print files are 1650 x 2250 pixels and include 1/8 inch of extra artwork on every side for trimming.</p>
+      <p className="cd-note">Choose a player to see their cards with their real season stats. Photos you choose stay on this device.</p>
       {problem && <p className="cd-msg cd-bad" role="alert">{problem}</p>}
+      <CdSeason fontsReady={fontsReady} />
+      <h3>Sample cards</h3>
+      <p className="cd-note">The four approved samples. Print files are 1650 x 2250 pixels and include 1/8 inch of extra artwork on every side for trimming.</p>
       <div className="cd-list">{samples.map(s => <CdCard key={s.id} sample={s} fontsReady={fontsReady} />)}</div>
     </div>
   );
