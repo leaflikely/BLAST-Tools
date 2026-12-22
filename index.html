@@ -20,7 +20,7 @@
   <script src="cards/cards.js?v=6"></script>
   <script src="cards/card-art.js?v=1"></script>
   <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
-  <script src="season/season-report.js?v=1"></script>
+  <script src="season/season-report.js?v=2"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
        SHELL STYLES — global to the app shell only (header, nav, data panel).
@@ -18792,8 +18792,7 @@ function SrReport({ Z, who, season, links }) {
   }, [R]);
   const html = React.useMemo(() => N.pages(R, {
     Z, season: season.name.trim() || 'Season', logo: rg_LOGO_SRC, date: cd_date, parts: cd_parts, pics: pics && pics.got,
-    finish: (event, key) => cd_finish(event, key, links),
-    byes: R.mine.some(e => { const b = links[e.name] && links[e.name].byes; return b && Object.keys(b).some(k => cd_low(k) === who && b[k].length); })
+    finish: (event, key) => cd_finish(event, key, links)
   }).join(''), [R, season.name, pics, links]);
   React.useLayoutEffect(() => {
     let live = true;

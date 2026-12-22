@@ -283,8 +283,7 @@
         + tile('Match record', p.matchW + '–' + p.matchL) + tile('Set record', p.setW + '–' + p.setL) + tile('Points per battle (PPB)', signed(v.ppb), cap(st('ppb'), signed))
         + tile('Longest match win streak', p.badgeValues.onFire, R.at(f.bestMRun.map((m) => m.event))) + tile('Longest battle win streak', p.badgeValues.unstoppable, R.at(f.bestRun)) + tile('Comebacks', f.comebacks + ' of ' + f.trailed, 'Sets won after trailing by 2+'))
       + `<div>${lab('Event by event', 14, GO, 'margin-bottom: 8px')}${table([['Event', 40, 'left'], ['Date', 15, 'left'], ['Finish', 17, 'left'], ['Battle win %', 15, 'right'], ['PPB', 13, 'right']], rows, rows.length <= 5 ? 7.5 : rows.length <= 7 ? 4 : 2)}</div>`
-      + `<div>${lab('How you won your battles', 14, GO, 'margin-bottom: 14px')}<div style="display: flex; flex-direction: column; gap: 12px">${bar('Spin Finish', 'spin')}${bar('Over Finish', 'over')}${bar('Xtreme Finish', 'xtreme')}${bar('Burst Finish', 'burst')}${bar('Own Finish', 'own')}</div></div>`
-      + body('Compared with the ' + o.Z.pool.length + ' players who entered ' + o.Z.opts.minEvents + '+ events. PPB is points won minus points lost, per battle.' + (o.byes ? ' A bye counts as a match win.' : ''), 13));
+      + `<div>${lab('How you won your battles', 14, GO, 'margin-bottom: 14px')}<div style="display: flex; flex-direction: column; gap: 12px">${bar('Spin Finish', 'spin')}${bar('Over Finish', 'over')}${bar('Xtreme Finish', 'xtreme')}${bar('Burst Finish', 'burst')}${bar('Own Finish', 'own')}</div></div>`);
   }
 
   function comboArt(name, o) {
@@ -314,7 +313,7 @@
     const cols = [['Combo faced', 46, 'left'], ['Record', 20, 'left'], ['Battles', 17, 'right'], ['PPB', 17, 'right']], list = (l, none) => (l.length ? table(cols, l.map((c) => [c.name, c.w + '–' + c.l, String(c.n), ppb(c.ppb)]), 5) : body(none, 14, MU));
     const wire = st('wire');
     return page(o, 3, 'You Against The League', 'Percentiles and matchups',
-      `<div style="${BAND}; padding: 22px 20px"><div style="display: flex; flex-direction: column; gap: 12px">${strip('Match win %', 'matches', pct1)}${strip('Set win %', 'sets', pct1)}${strip('Battle win %', 'battles', pct1)}${strip('Comeback %', 'comeback', pct1)}${strip('Xtremes, % of your wins', 'xtreme', pct1)}</div>${body('The dot shows how many of the ' + o.Z.pool.length + ' players you beat. The tick is halfway.', 13, MU, 'margin-top: 18px')}${body('Comeback % is how often you still won a set after falling 2 or more points behind.', 13, MU)}</div>`
+      `<div style="${BAND}; padding: 22px 20px"><div style="display: flex; flex-direction: column; gap: 12px">${strip('Match win %', 'matches', pct1)}${strip('Set win %', 'sets', pct1)}${strip('Battle win %', 'battles', pct1)}${strip('Comeback %', 'comeback', pct1)}${strip('Xtremes, % of your wins', 'xtreme', pct1)}</div>${body('Comeback % is how often you still won a set after falling 2 or more points behind.', 13, MU, 'margin-top: 18px')}</div>`
       + `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px"><div>${lab('Hardest combos to face', 14, RO, 'margin-bottom: 10px')}${list(R.hard, 'No combo you met often has the better of you.')}</div><div>${lab('Best combos to face', 14, GR, 'margin-bottom: 10px')}${list(R.easy, 'None yet. Next season is wide open.')}</div></div>`
       + body('Only combos you faced in ' + MIN_FACED + ' or more battles, sorted by PPB (points won minus points lost, per battle).', 13)
       + `<div style="${BAND}; padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; gap: 24px"><div>${lab('Sets that ended 4–3', 14)}${body(cap(wire, (x) => pct0(x) + ' won'), 14, W0, 'margin-top: 8px')}</div>${big(f.wireW + '–' + f.wireL, 64)}</div>`);
@@ -335,12 +334,12 @@
   }
 
   function highlights(R, o) {
-    const h = R.moments, pc = (x) => Math.max(1, Math.round(x.share * 100)) + '%', T = o.Z.pool.length;
+    const h = R.moments, pc = (x) => Math.max(1, Math.round(x.share * 100)) + '%';
     if (!h.length) return page(o, 5, 'Season Highlights', 'Your rarest moments', body('No highlights yet. They start with a comeback, an upset or a win streak.', 19, W0));
     return page(o, 5, 'Season Highlights', h.length === 1 ? 'Your rarest moment' : 'Your ' + word(h.length) + ' rarest moments',
       `<div style="${BAND}; padding: 26px 28px 28px">${lab(pc(h[0]) + ' moment', 20)}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
       + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('moment', 16, GO, 'margin-top: 3px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`
-      + body((/^(8|11%|18%)/.test(pc(h[0])) ? 'An ' : 'A ') + pc(h[0]) + ' moment is one that only ' + pc(h[0]) + ' of players matched this season, out of the ' + T + ' who entered ' + o.Z.opts.minEvents + ' or more events.', 13));
+      + body((/^(8|11%|18%)/.test(pc(h[0])) ? 'An ' : 'A ') + pc(h[0]) + ' moment is one that only ' + pc(h[0]) + ' of players matched this season.', 13));
   }
 
   const GROUPS = [['Clutch', { comeback: 'Sets won from 2+ down', brink: 'Sets won from 0–3 and a set down', iceCold: 'Won of sets that ended 4–3', decider: 'Won of three-set matches' }],
