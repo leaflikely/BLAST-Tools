@@ -17,7 +17,7 @@
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin="anonymous"></script>
   <!-- Player card design (Cards tab). cards/cards.js and cards/cards.css are the approved design: do not restyle them. -->
   <link rel="stylesheet" href="cards/cards.css?v=1">
-  <script src="cards/cards.js?v=5"></script>
+  <script src="cards/cards.js?v=6"></script>
   <script src="cards/card-art.js?v=1"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
@@ -18072,9 +18072,9 @@ function cd_date(ms) { return ms ? new Date(ms).toLocaleDateString('en-US', { ti
 function cd_parts(name) {
   const c = typeof window.pd_comboTiles === 'function' ? window.pd_comboTiles(name) : null;
   if (!c) return { blade: String(name || '').trim(), ratchet: '', bit: '', tiles: [], lead: '', broken: true };
-  const kinds = { LockChip: 'chip', OverBlade: 'over', AssistBlade: 'assist' };
+  const kinds = { LockChip: 'chip', MainBlade: 'main', MetalBlade: 'main', OverBlade: 'over', AssistBlade: 'assist' };   // a CX blade's pieces
   const tiles = c.tiles.map(t => ({ name: t.name || '', kind: kinds[t.cx] || t.type }));
-  return { blade: c.blade, ratchet: c.ratchet, bit: c.bit, tiles, lead: (tiles.find(t => t.kind === 'blade') || {}).name || c.blade, broken: tiles.some(t => !t.name) };
+  return { blade: c.blade, ratchet: c.ratchet, bit: c.bit, tiles, lead: (tiles.find(t => t.kind === 'blade' || t.kind === 'main') || {}).name || c.blade, broken: tiles.some(t => !t.name) };
 }
 
 // Every event in the data, oldest first. Marked test events are left out.
@@ -18335,7 +18335,7 @@ function cd_playerCards(p, season, events, links, pics, bg) {
     return { event: short(e.name), date, finish: f.missing ? '' : cd_place(f.place) + ' of ' + f.of, battlesWon: cd_pct(x.w / (x.w + x.l)), ppb: cd_ppb(x.pts / (x.w + x.l)), won: f.place === 1 };
   });
   if (pics) {
-    parts.tiles.forEach((t, i) => { if (t.name && !pics.parts[i]) (t.kind === 'blade' ? [front, back, winner] : [back]).forEach(x => x.push('No picture found for ' + t.name + '. Use "Get colors from wiki" or "Upload a color" under Part pictures below.')); });
+    parts.tiles.forEach((t, i) => { if (t.name && !pics.parts[i]) [front, back, winner].forEach(x => x.push('No picture found for ' + t.name + '. Use "Get colors from wiki" or "Upload a color" under Part pictures below.')); });
     if (topBlade && !pics.art) [front, winner].forEach(x => { const why = 'No picture found for ' + topBlade + '. Use "Get colors from wiki" or "Upload a color" under Part pictures below.'; if (!x.includes(why)) x.push(why); });
   }
   const src = kind => { const i = parts.tiles.findIndex(t => t.kind === kind); return pics && i >= 0 ? pics.parts[i] : ''; };
@@ -18587,7 +18587,7 @@ function CdPlayerCards({ player, season, events, links, fontsReady }) {
   const back = draw(d.missing.back, () => window.NCBLCards.renderBack(d.base));
   const choose = <CdPick person label={photo ? 'Change photo' : 'Choose cut-out photo'} onPick={pickPhoto} />;
   const choosePart = (name, key) => { const next = { ...picks, [cd_low(name)]: key }; setPicks(next); cd_savePicks(who, next); };
-  const partList = first.parts.tiles.filter(t => t.name).map(t => ({ name: t.name, type: t.kind === 'ratchet' || t.kind === 'bit' ? t.kind : 'blade', what: t.kind === 'blade' ? 'blade' : t.kind }));
+  const partList = first.parts.tiles.filter(t => t.name).map(t => ({ name: t.name, type: t.kind === 'ratchet' || t.kind === 'bit' ? t.kind : 'blade', what: { main: 'main blade', over: 'over blade', assist: 'assist blade', chip: 'lock chip' }[t.kind] || t.kind }));
   if (first.topBlade && !partList.some(x => cd_low(x.name) === cd_low(first.topBlade))) partList.push({ name: first.topBlade, type: 'blade', what: 'background blade' });
   return (
     <div>

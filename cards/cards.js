@@ -117,8 +117,10 @@ ${l.line2 ? `<p data-fit="346" style="margin: 0; font-size: 37px; line-height: 4
   /* PART PICTURES. Sizes follow real life: blade biggest, ratchet a bit smaller, bit smaller (Leaf, 2026-12-22).
      Size = the picture's longest side on the back, in card pixels. part: { src, name, kind, ratio } where ratio is
      width / height of the picture with its see-through margins cut off (1 when unknown). */
-  const PART_SIZE = { blade: 172, over: 126, assist: 132, chip: 92, ratchet: 140, bit: 116 };
-  const BLADE_KINDS = ['chip', 'blade', 'over', 'assist'];
+  /* Leaf's order, largest first: blade > CXE main blade > CXE over blade > ratchet > bit > lock chip. The main blade of a plain CX
+     combo is sized like a CXE main blade, and an assist blade sits between the over blade and the ratchet. */
+  const PART_SIZE = { blade: 172, main: 158, over: 144, assist: 134, ratchet: 124, bit: 108, chip: 84 };
+  const BLADE_KINDS = ['chip', 'blade', 'main', 'over', 'assist'];
   function partList(card) {
     return card.parts || [{ src: card.art.blade, name: card.combo.blade, kind: 'blade' }, { src: card.art.ratchet, name: card.combo.ratchet, kind: 'ratchet' }, { src: card.art.bit, name: card.combo.bit, kind: 'bit' }];
   }
@@ -133,7 +135,7 @@ ${l.line2 ? `<p data-fit="346" style="margin: 0; font-size: 37px; line-height: 4
   function place(m, cx, cy) {
     let x = cx - m.w / 2;
     return m.parts.map((q, i) => {
-      const z = m.sizes[i], out = `<img src="${esc(q.src)}" alt="${esc(q.name)}" style="position: absolute; left: ${x.toFixed(1)}px; top: ${(cy - z.h / 2).toFixed(1)}px; width: ${z.w.toFixed(1)}px; height: ${z.h.toFixed(1)}px; max-width: none; object-fit: contain${q.kind === 'blade' ? '; transform: rotate(-14deg)' : ''}">`;
+      const z = m.sizes[i], out = `<img src="${esc(q.src)}" alt="${esc(q.name)}" style="position: absolute; left: ${x.toFixed(1)}px; top: ${(cy - z.h / 2).toFixed(1)}px; width: ${z.w.toFixed(1)}px; height: ${z.h.toFixed(1)}px; max-width: none; object-fit: contain${q.kind === 'blade' || q.kind === 'main' ? '; transform: rotate(-14deg)' : ''}">`;
       x += z.w + m.gap;
       return out;
     }).join('');
