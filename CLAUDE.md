@@ -21,7 +21,7 @@ Staff tools website for the NorCal Beyblade League (NCBL). Maintained by Leaf.
 ## Layout
 - `index.html`: the whole app (one large file, React 18 + Babel in the browser).
 - `parts/`: Beyblade part pictures used by the Podium tab.
-- `cards/`: the approved player card design (`cards.js`, `cards.css`, lettering, artwork) used by the Cards tab. Do not restyle it, and never add player photos here.
+- `cards/`: the approved player card design (`cards.js`, `cards.css`, lettering, artwork) used by the Cards tab. Do not restyle it, and never add player photos here. `card-art.js` makes blade backgrounds and photo outlines in the browser. New color sets need Leaf's approval.
 - `design/player-report/`: spec and reference pages for the Player Report design.
 
 | Tab | Tool id | Prefix |

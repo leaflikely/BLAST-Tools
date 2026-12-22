@@ -10,7 +10,16 @@
   const THEMES = {
     cobalt: { bg: '#1D43C8', panel: RED, name: PAPER, nameShadow: NAVY, shadowOffset: 9, footer: PAPER, labelInk: NAVY, labelAccent: '#C42411', labelBack: RED },
     winner: { bg: BLACK, panel: GOLD, name: BLACK, nameShadow: PAPER, shadowOffset: 7, footer: BLACK, labelInk: BLACK, labelAccent: '#75591F', labelBack: GOLD },
-    wizard: { bg: YELLOW, panel: BLACK, name: YELLOW, nameShadow: RED, shadowOffset: 9, footer: PAPER, labelInk: BLACK, labelAccent: '#A8480A', labelBack: RED }
+    wizard: { bg: YELLOW, panel: BLACK, name: YELLOW, nameShadow: RED, shadowOffset: 9, footer: PAPER, labelInk: BLACK, labelAccent: '#A8480A', labelBack: RED },
+    /* Color sets for the other blades. dotLight and dotDark are the print dots, back is the solid blade shape behind them (see card-art.js). */
+    red: { bg: '#D92B1C', panel: NAVY, name: PAPER, nameShadow: RED, shadowOffset: 9, footer: PAPER, labelInk: NAVY, labelAccent: '#C42411', labelBack: NAVY, dotLight: PAPER, dotDark: '#3A0A0A', back: YELLOW },
+    orange: { bg: '#F07A12', panel: '#1D3FA8', name: PAPER, nameShadow: NAVY, shadowOffset: 9, footer: PAPER, labelInk: NAVY, labelAccent: '#A8480A', labelBack: '#1D3FA8', dotLight: PAPER, dotDark: '#2B1206', back: '#1D3FA8' },
+    green: { bg: '#0F8A48', panel: YELLOW, name: BLACK, nameShadow: PAPER, shadowOffset: 7, footer: BLACK, labelInk: BLACK, labelAccent: '#0B6B37', labelBack: YELLOW, dotLight: PAPER, dotDark: '#06291A', back: YELLOW },
+    teal: { bg: '#0A8F96', panel: '#F2602B', name: PAPER, nameShadow: NAVY, shadowOffset: 9, footer: BLACK, labelInk: NAVY, labelAccent: '#08666B', labelBack: '#F2602B', dotLight: PAPER, dotDark: '#06262E', back: '#F2602B' },
+    purple: { bg: '#5A2DB4', panel: YELLOW, name: '#24104F', nameShadow: PAPER, shadowOffset: 7, footer: '#24104F', labelInk: '#24104F', labelAccent: '#5A2DB4', labelBack: YELLOW, dotLight: PAPER, dotDark: '#1A0B3A', back: '#E8427C' },
+    pink: { bg: '#E23D78', panel: NAVY, name: PAPER, nameShadow: '#E23D78', shadowOffset: 9, footer: PAPER, labelInk: NAVY, labelAccent: '#B3234F', labelBack: NAVY, dotLight: PAPER, dotDark: '#3B0A22', back: YELLOW },
+    silver: { bg: '#8C98A8', panel: RED, name: PAPER, nameShadow: BLACK, shadowOffset: 9, footer: PAPER, labelInk: BLACK, labelAccent: '#C42411', labelBack: RED, dotLight: PAPER, dotDark: '#1B2028', back: RED },
+    dark: { bg: '#262A33', panel: '#5A2DB4', name: PAPER, nameShadow: BLACK, shadowOffset: 9, footer: PAPER, labelInk: BLACK, labelAccent: '#5A2DB4', labelBack: '#5A2DB4', dotLight: PAPER, dotDark: '#07080B', back: '#5A2DB4' }
   };
 
   /* Letter widths of Gasoek One, in thousandths of the font size. */
@@ -93,6 +102,19 @@
     return shell(t.bg, PAPER, p.join('\n'));
   }
 
+  /* Any number of parts, side by side in the combo strip, each centered on the strip. part: { src, name, kind } */
+  function partRow(parts) {
+    const share = { blade: 1.55, over: 1.05, assist: 1.1, chip: 0.8, ratchet: 1, bit: 0.9 };
+    const left = 34, width = 566, total = parts.reduce((n, q) => n + share[q.kind], 0), unit = Math.min(width / total, 172);
+    let x = left + (width - unit * total) / 2;
+    return parts.map((q) => {
+      const w = unit * share[q.kind], h = q.kind === 'blade' ? 266 : 178, big = Math.min(w * 1.06, h);
+      const out = `<div style="position: absolute; left: ${(x + w / 2 - big / 2).toFixed(1)}px; top: ${(1073 - h / 2).toFixed(1)}px; width: ${big.toFixed(1)}px; height: ${h}px; display: flex; align-items: center; justify-content: center"><img src="${esc(q.src)}" alt="${esc(q.name)}" style="display: block; width: 100%; height: 100%; object-fit: contain${q.kind === 'blade' ? '; transform: rotate(-14deg)' : ''}"></div>`;
+      x += w;
+      return out;
+    }).join('');
+  }
+
   /* The back has the same league colors for every player. */
   function renderBack(card) {
     const a = card.art, p = [];
@@ -122,7 +144,9 @@
     }).join('')}</tbody><tfoot><tr>${[card.season, '', '', card.seasonTotals.battlesWon, card.seasonTotals.ppb].map((v, i) => td(v, i, '; font-weight: 700')).join('')}</tr></tfoot></table>`);
 
     p.push(`<div style="position: absolute; left: -48px; top: 968px; width: 1056px; height: 210px; background: ${LOGO_BLUE_DARK}; border-top: 8px solid ${LOGO_GOLD}; border-bottom: 8px solid ${LOGO_GOLD}; box-sizing: border-box"></div>`);
-    p.push(img(a.blade, card.combo.blade, 26, 942, 266, -14), img(a.ratchet, card.combo.ratchet, 292, 984, 168), img(a.bit, card.combo.bit, 456, 982, 150));
+    /* card.parts (optional) lists the combo's pictures when it is not simply blade + ratchet + bit: two-part combos and CX blades. */
+    if (card.parts) p.push(partRow(card.parts));
+    else p.push(img(a.blade, card.combo.blade, 26, 942, 266, -14), img(a.ratchet, card.combo.ratchet, 292, 984, 168), img(a.bit, card.combo.bit, 456, 982, 150));
     p.push(`<div style="position: absolute; left: 618px; top: 992px; width: 296px; color: ${PAPER}">
 <p style="margin: 0; font-size: 31px; line-height: 38px; font-weight: 600">Top combo</p>
 <p data-fit="294" style="margin: 0; font-size: 40px; line-height: 42px; font-weight: 700; white-space: nowrap">${esc(card.combo.blade)}</p>

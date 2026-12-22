@@ -17,7 +17,8 @@
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin="anonymous"></script>
   <!-- Player card design (Cards tab). cards/cards.js and cards/cards.css are the approved design: do not restyle them. -->
   <link rel="stylesheet" href="cards/cards.css?v=1">
-  <script src="cards/cards.js?v=1"></script>
+  <script src="cards/cards.js?v=2"></script>
+  <script src="cards/card-art.js?v=1"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
        SHELL STYLES — global to the app shell only (header, nav, data panel).
@@ -2838,6 +2839,9 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-cards .cd-event label{display:flex;align-items:center;gap:8px;flex:1;cursor:pointer}
   #tool-cards .cd-event span{color:var(--muted);font-size:13px}
   #tool-cards .cd-missing{border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:16px;font-size:14px;line-height:1.5}
+  #tool-cards .cd-slide{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-top:8px}
+  #tool-cards .cd-slide input{flex:1}
+  #tool-cards .cd-slide b{width:84px;font-weight:600}
   #tool-cards .cd-missing ul{margin:8px 0 0 18px}
 
 </style>
@@ -17802,6 +17806,11 @@ window.pd_getPartPicture = async (name, type = 'blade') => {
   } catch (e) { return null; }
 };
 
+// ======================= shared with the Cards tab =======================
+// A combo as written in the battle data, split the same way the podium splits it. tiles = one entry per
+// picture: CX blades give every piece, two-part combos give two, and a part the data is missing gives {}.
+window.pd_comboTiles = (name) => { const c = comboFromName(name); return c && c.blade ? { blade: c.blade, ratchet: c.ratchet || '', bit: c.bit || '', tiles: comboTiles(c) } : null; };
+
 // ======================= start =======================
 (async () => {
   await ensureFonts();
@@ -17919,28 +17928,18 @@ async function cd_printBlob(cardEl) {
 }
 
 function CdCard({ sample, fontsReady }) {
-  const [photo, setPhoto] = React.useState('');
+  const [photo, setPhoto] = React.useState(null);
+  const [frame, setFrame] = React.useState(CD_FRAME);
+  const made = useCdPhoto(photo, sample.id === 'winner' ? window.NCBLCardArt.GOLD_EDGE : window.NCBLCardArt.PAPER_EDGE, frame);
   const [busy, setBusy] = React.useState(false);
   const [msg, setMsg] = React.useState({ text: '', bad: false });
   const box = React.useRef(null);
   const html = React.useMemo(() => {
     if (sample.side === 'back') return window.NCBLCards.renderBack(sample.card);
-    const card = sample.needsPhoto ? { ...sample.card, art: { ...sample.card.art, photo: photo || CD_BLANK } } : sample.card;
+    const card = sample.needsPhoto ? { ...sample.card, art: { ...sample.card.art, photo: made.url || CD_BLANK } } : sample.card;
     return window.NCBLCards.renderFront(card);
-  }, [sample, photo]);
+  }, [sample, made.url]);
   React.useLayoutEffect(() => { if (fontsReady) window.NCBLCards.fitCard(box.current); }, [html, fontsReady]);
-  React.useEffect(() => () => { if (photo) URL.revokeObjectURL(photo); }, [photo]);
-
-  function choose(e) {
-    const file = e.target.files && e.target.files[0];
-    e.target.value = '';
-    if (!file) return;
-    const url = URL.createObjectURL(file);
-    const test = new Image();
-    test.onload = () => { setPhoto(url); setMsg({ text: '', bad: false }); };
-    test.onerror = () => { URL.revokeObjectURL(url); setMsg({ text: 'That file is not a picture this browser can open.', bad: true }); };
-    test.src = url;
-  }
   async function download() {
     setBusy(true); setMsg({ text: 'Making the print file…', bad: false });
     try {
@@ -17956,16 +17955,17 @@ function CdCard({ sample, fontsReady }) {
     }
     setBusy(false);
   }
-  const waiting = sample.needsPhoto && !photo;
+  const waiting = sample.needsPhoto && !made.url;
   return (
     <div className="cd-item" data-cd-card={sample.id}>
       <div className="cd-name">{sample.title}</div>
       <div className="cd-view"><div className="cd-scale" ref={box} dangerouslySetInnerHTML={{ __html: html }} /></div>
       <div className="cd-row">
-        {sample.needsPhoto && <label className="cd-btn">{photo ? 'Change photo' : 'Choose photo'}<input className="cd-file" type="file" accept="image/*" onChange={choose} /></label>}
+        {sample.needsPhoto && <CdPick person label={photo ? 'Change photo' : 'Choose photo'} onPick={(got, problem) => { setMsg({ text: problem, bad: !!problem }); if (got) { setPhoto(got); setFrame(CD_FRAME); } }} />}
         <button className="cd-btn" type="button" disabled={busy || waiting || !fontsReady} onClick={download}>Download print file</button>
       </div>
-      <div className={'cd-msg' + (msg.bad ? ' cd-bad' : '')} role="status">{msg.text || (waiting ? 'Choose a finished cut-out photo (paper edge already added) to complete this card.' : '')}</div>
+      {photo && !photo.info.edged && <CdFrame frame={frame} onChange={setFrame} />}
+      <div className={'cd-msg' + (msg.bad ? ' cd-bad' : '')} role="status">{msg.text || made.note || (waiting ? 'Choose a cut-out photo (see-through background). The paper edge is added for you.' : '')}</div>
     </div>
   );
 }
@@ -17976,12 +17976,26 @@ const CD_MIN_EVENTS = 3;            // "Top %" compares players with at least th
 const CD_STORE = 'ncblast_cards_season';
 // Season 7, ticked until staff change the list: first to last event, without the one where BLAST broke midway.
 const CD_SEASON7 = { name: 'Season 7', from: '9/5 Bursting Kick', to: 'EQ 2', leaveOut: /sunset\s*#?\s*11\b/i };
-const CD_NO_BIT = ['Turbo', 'Operate'];   // ratchets with the bit built in
-// Finished artwork per blade. A blade that is not here has no approved colors yet.
-const CD_BLADES = {
-  'cobalt dragoon': { theme: 'cobalt', dots: 'cobalt-dragoon-dots-blue.png', back: 'cobalt-dragoon-back-red.png', winnerDots: 'cobalt-dragoon-dots-gold.png' },
-  'wizard rod': { theme: 'wizard', dots: 'wizard-rod-dots-color.png', back: 'wizard-rod-back-red.png' }
+// Color set (THEMES in cards/cards.js) for each blade. The two approved ones, Cobalt Dragoon and Wizard Rod, came with the design.
+const CD_COLORS = {
+  cobalt: ['Cobalt Dragoon', 'Captain America', 'Cobalt Drake', 'Dran Buster', 'Dran Dagger', 'Dran Strike', 'Dran Sword', 'Dranzer Spiral', 'Goat Tackle', 'Hack Viking', 'Mummy Curse', 'Shark Edge', 'Spinosaurus', 'Storm Pegasus', 'Tyranno Roar', 'Victory Valkyrie', 'Viper Tail', 'Wriggle', 'Xeno Xcalibur', 'Glory Valkyrie', 'Soundwave'],
+  wizard: ['Wizard Rod', 'Arc', 'Bear Scratch', 'Bumblebee', 'Fort', 'Fortress', 'Leon Claw', 'Might', 'Orochi Cluster', 'Rampart Aegis', 'Ring Aether', 'Sphinx Cowl', 'Starscream', 'Suppress Superion', 'Wizard Arrow'],
+  purple: ['Shark Scale', 'Meteor Dragoon', 'Samurai Saber', 'Shadow Shinobi', 'Hells Nether', 'Ptera Wing'],
+  teal: ['Aero Pegasus', 'Blast', 'Brave', 'Cutter Shinobi', 'Knight Lance', 'Rock Leone', 'Samurai Calibur', 'Unicorn Sting', 'Whale Wave'],
+  green: ['Hover Wyvern', 'Draciel Shield', 'General Grievous', 'Knight Mail', 'Knight Shield', 'Luke Skywalker', 'Stun Medusa', 'Wyvern Gale', 'Yell Kong', 'Driger S'],
+  orange: ['Golem Rock', 'Bite Croc', 'Chewbacca', 'Gill Shark', 'Quetzalcoatlus', 'Rage', 'Scorpio Spear', 'Valor Bison'],
+  red: ['Phoenix Wing', 'Bullet Griffon', 'Crimson Garuda', 'Dragoon Storm', 'Eclipse', 'Fang', 'Flame', 'Flare', 'Hells Hammer', 'Hells Scythe', 'Impact Drake', 'Iron Man', 'Optimus Primal', 'Optimus Prime', 'Phoenix Feather', 'Phoenix Rudder', 'Reaper', 'Red Hulk', 'Samurai Steel', 'Spider-Man', 'Storm Spriggan', 'Tyranno Beat', 'Lightning L-Drago', 'T.Rex'],
+  silver: ['Silver Wolf', 'Brush', 'Green Goblin', 'Leon Crest', 'Megatron', 'Moff Gideon', 'Mosasaurus', 'Obi-Wan Kenobi', 'Rhino Horn', 'Ridge Triceratops', 'Shelter Drake', 'Shinobi Knife', 'Storm Trooper', 'Thanos', 'The Mandalorian', 'Tricera Press', 'Volt', 'Weiss Tiger'],
+  pink: ['Clock Mirage', 'Antler', 'Blitz', 'Ghost Circle', 'Hells Chain', 'Tusk Mammoth'],
+  dark: ['Black Shell', 'Dark', 'Darth Vader', 'Hunt', 'Miles Morales', 'Venom']
 };
+const CD_COLORS_APPROVED = false;   // the other blades' fronts stay off until Leaf approves the color sets
+// Blades with finished artwork files. Every other blade's artwork is made in the browser by cards/card-art.js.
+const CD_FILES = {
+  'cobalt dragoon': { dots: 'cobalt-dragoon-dots-blue.png', back: 'cobalt-dragoon-back-red.png', gold: 'cobalt-dragoon-dots-gold.png' },
+  'wizard rod': { dots: 'wizard-rod-dots-color.png', back: 'wizard-rod-back-red.png' }
+};
+const cd_theme = blade => Object.keys(CD_COLORS).find(k => CD_COLORS[k].some(b => cd_low(b) === cd_low(blade))) || '';
 const CD_PARTS = { 'cobalt dragoon': 'cobalt-dragoon.png', '9-60': '9-60.png', 'elevate': 'elevate.png' };   // cleaned-up part pictures made for the cards
 const CD_LINE1 = { sets: 'of sets won', ppb: 'points per battle', matches: 'of matches won', battles: 'of battles won' };
 
@@ -17991,13 +18005,13 @@ const cd_ppb = v => { const n = rg_round2(v); return (n < 0 ? '−' : '+') + Mat
 const cd_place = n => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th'));
 function cd_date(ms) { return ms ? new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric' }) : ''; }
 
-// "Cobalt Dragoon 9-60 Elevate" -> its three parts. Blades without a ratchet and ratchets without a bit leave that part empty.
-function cd_splitCombo(name) {
-  const words = String(name || '').trim().split(/\s+/);
-  const at = words.findIndex((w, i) => i > 0 && (/^[A-Z]?\d*-\d+$/.test(w) || CD_NO_BIT.includes(w)));
-  if (at > 0) return { blade: words.slice(0, at).join(' '), ratchet: words[at], bit: words.slice(at + 1).join(' ') };
-  const blade = DB_NO_RATCHET_BLADES.find(b => cd_low(name).startsWith(cd_low(b) + ' '));
-  return blade ? { blade, ratchet: '', bit: String(name).trim().slice(blade.length).trim() } : { blade: String(name || '').trim(), ratchet: '', bit: '' };
+// A combo's parts, split by the Podium's own rules. kind: blade, chip, over, assist, ratchet or bit. lead = the blade itself (the main piece of a CX blade).
+function cd_parts(name) {
+  const c = typeof window.pd_comboTiles === 'function' ? window.pd_comboTiles(name) : null;
+  if (!c) return { blade: String(name || '').trim(), ratchet: '', bit: '', tiles: [], lead: '', broken: true };
+  const kinds = { LockChip: 'chip', OverBlade: 'over', AssistBlade: 'assist' };
+  const tiles = c.tiles.map(t => ({ name: t.name || '', kind: kinds[t.cx] || t.type }));
+  return { blade: c.blade, ratchet: c.ratchet, bit: c.bit, tiles, lead: (tiles.find(t => t.kind === 'blade') || {}).name || c.blade, broken: tiles.some(t => !t.name) };
 }
 
 // Every event in the data, oldest first. Marked test events are left out.
@@ -18101,6 +18115,7 @@ function cd_finish(event, playerLow, links) {
 }
 
 // Everything the cards need for one player, plus a plain list of what is missing for each card.
+// pics = what useCdPictures found, or null while it is still working.
 function cd_playerCards(p, season, events, links, pics) {
   const low = cd_low(p.name), short = n => (season.short[n] || '').trim() || n;
   const all = [], front = [], back = [], winner = [];
@@ -18108,10 +18123,15 @@ function cd_playerCards(p, season, events, links, pics) {
   if (!/^[\x20-\x7E\u00A1-\u00FF]+$/.test(p.name)) all.push('The name has letters the card lettering does not include.');
   const combo = [...p.combos.values()].sort((a, b) => (b.w + b.l) - (a.w + a.l) || a.first - b.first)[0];
   if (!combo) all.push('No combo is recorded for this player.');
-  const parts = combo ? cd_splitCombo(combo.name) : { blade: '', ratchet: '', bit: '' };
-  const art = CD_BLADES[cd_low(parts.blade)];
-  if (combo && !art) [front, winner].forEach(x => x.push('No approved colors and artwork yet for ' + parts.blade + '.'));
-  if (art && !art.winnerDots) winner.push('No gold winner artwork yet for ' + parts.blade + '.');
+  const parts = combo ? cd_parts(combo.name) : { blade: '', ratchet: '', bit: '', tiles: [], lead: '' };
+  if (combo && parts.broken) back.push('The combo "' + combo.name + '" is missing a part in the battle data, or has a part this site does not know.');
+  // The background is the blade used in the most battles, counted across all of the player's combos.
+  const uses = new Map();
+  p.combos.forEach(c => { const b = cd_parts(c.name).lead; if (b) uses.set(b, (uses.get(b) || 0) + c.w + c.l); });
+  const topBlade = [...uses.entries()].sort((a, b) => b[1] - a[1] || (b[0] === parts.lead) - (a[0] === parts.lead)).map(x => x[0])[0] || '';
+  const theme = cd_theme(topBlade);
+  if (topBlade && !theme) front.push('No colors chosen yet for ' + topBlade + '.');
+  else if (topBlade && !CD_COLORS_APPROVED && !CD_FILES[cd_low(topBlade)]) front.push('The colors for ' + topBlade + ' are waiting for approval.');
   const labels = [['sets', 'Sets won'], ['ppb', 'Points per battle'], ['matches', 'Matches won'], ['battles', 'Battles won']];
   let stats = null;
   if (p.events.size < CD_MIN_EVENTS) [front, back].forEach(x => x.push('"Top %" needs ' + CD_MIN_EVENTS + ' events this season. This player has ' + p.events.size + '.'));
@@ -18125,40 +18145,104 @@ function cd_playerCards(p, season, events, links, pics) {
     if (f.place === 1) wins.push({ event: e.name, title: short(e.name), of: f.of, date });
     return { event: short(e.name), date, finish: f.missing ? '' : cd_place(f.place) + ' of ' + f.of, battlesWon: cd_pct(x.w / (x.w + x.l)), ppb: cd_ppb(x.pts / (x.w + x.l)), won: f.place === 1 };
   });
-  [['ratchet', 'The card back has a fixed spot for a ratchet and this combo has none. The design file needs a small change first.'], ['bit', 'The card back has a fixed spot for a bit and this combo has none. The design file needs a small change first.']]
-    .forEach(([k, why]) => { if (combo && !parts[k]) back.push(why); });
-  ['blade', 'ratchet', 'bit'].forEach(k => { if (parts[k] && pics && pics[k] === null) (k === 'blade' ? [front, back, winner] : [back]).forEach(x => x.push('No picture found for ' + parts[k] + '.')); });
+  if (pics) {
+    parts.tiles.forEach((t, i) => { if (t.name && !pics.parts[i]) (t.kind === 'blade' ? [front, back, winner] : [back]).forEach(x => x.push('No picture found for ' + t.name + '.')); });
+    if (topBlade && !pics.art) [front, winner].forEach(x => { const why = 'No picture found for ' + topBlade + '.'; if (!x.includes(why)) x.push(why); });
+  }
+  const src = kind => { const i = parts.tiles.findIndex(t => t.kind === kind); return pics && i >= 0 ? pics.parts[i] : ''; };
+  const plain = parts.tiles.map(t => t.kind).join() === 'blade,ratchet,bit';
   const best = stats && window.NCBLCards.pickBestStat(stats), bestStat = stats && stats.find(s => s.key === best);
   const base = {
     name: p.name, season: season.name.trim(), record: p.matchW + '–' + p.matchL, cardNumber: '[NO.]',
-    combo: { ...parts, ppb: combo ? cd_ppb(combo.pts / (combo.w + combo.l)) : '' },
+    combo: { blade: parts.blade, ratchet: parts.ratchet, bit: parts.bit, ppb: combo ? cd_ppb(combo.pts / (combo.w + combo.l)) : '' },
     stats, bestStat: best, events: table, seasonTotals: { battlesWon: cd_pct(p.values.battles), ppb: cd_ppb(p.values.ppb) },
-    art: { logo: CD_ART + 'ncbl-logo.png', ...(pics || {}) }
+    art: { logo: CD_ART + 'ncbl-logo.png', blade: src('blade'), ratchet: src('ratchet'), bit: src('bit') },
+    ...(plain ? {} : { parts: parts.tiles.map((t, i) => ({ src: pics ? pics.parts[i] : '', name: t.name, kind: t.kind })) })
   };
-  return { base, parts, art, wins, comboBattles: combo ? combo.w + combo.l : 0,
+  return { base, parts, theme, topBlade, wins, comboBattles: combo ? combo.w + combo.l : 0,
     label: bestStat && { big: bestStat.value, line1: CD_LINE1[best], line2: 'Top ' + bestStat.topPercent + '% in the league' },
     missing: { front: all.concat(front), back: all.concat(back), winner: all.concat(winner) } };
 }
 
-// The combo's part pictures: the ones made for the cards when they exist, otherwise the same pictures the Podium uses.
-// undefined while loading, null when there is none.
-function useCdPictures(parts) {
+// A part's picture as an address: the one made for the cards when it exists, otherwise the same picture the Podium uses. null when there is none.
+const cd_pictureCache = new Map();
+function cd_picture(name, kind) {
+  const file = CD_PARTS[cd_low(name)];
+  if (file) return Promise.resolve(CD_ART + file);
+  if (!cd_pictureCache.has(cd_low(name))) cd_pictureCache.set(cd_low(name), (async () => {
+    const type = kind === 'ratchet' || kind === 'bit' ? kind : 'blade';
+    const blob = typeof window.pd_getPartPicture === 'function' ? await rg_withTimeout(window.pd_getPartPicture(name, type).catch(() => null), 15000) : null;
+    if (!blob) { cd_pictureCache.delete(cd_low(name)); return null; }   // ask again next time
+    return URL.createObjectURL(blob);
+  })());
+  return cd_pictureCache.get(cd_low(name));
+}
+// Background artwork for one blade: { dots, back, gold }. Finished files are used as they are; the rest is made here, once per visit.
+const cd_artCache = new Map();
+async function cd_blade(blade, theme, needGold) {
+  const files = CD_FILES[cd_low(blade)] || {}, T = window.NCBLCards.THEMES[theme], A = window.NCBLCardArt, got = {};
+  let img = null;
+  const make = async (what, draw) => {
+    if (files[what]) { got[what] = CD_ART + files[what]; return true; }
+    const key = cd_low(blade) + '|' + theme + '|' + what;
+    if (!cd_artCache.has(key)) {
+      if (!img) {
+        const url = await cd_picture(blade, 'blade');
+        if (!url) return false;
+        img = new Image(); img.src = url; await img.decode();
+      }
+      await new Promise(r => setTimeout(r, 20));   // let the page breathe between the heavy steps
+      const blob = await new Promise(r => draw(A, img).toBlob(r, 'image/png'));
+      cd_artCache.set(key, URL.createObjectURL(blob));
+    }
+    got[what] = cd_artCache.get(key);
+    return true;
+  };
+  if (T && !(await make('dots', (a, i) => a.dots(i, T.dotLight || '#F4F5F1', T.dotDark || (theme === 'wizard' ? '#141414' : '#0B1230'))) && await make('back', (a, i) => a.shape(i, T.back || '#E2331D')))) return null;
+  if (needGold && !await make('gold', (a, i) => a.dots(i, '#D6A53A', '#000000'))) return null;
+  return got;
+}
+function useCdPictures(tiles, topBlade, theme, needGold) {
   const [pics, setPics] = React.useState({ key: '', got: null });
-  const key = [parts.blade, parts.ratchet, parts.bit].join('|');
+  const key = tiles.map(t => t.kind + ':' + t.name).join('|') + '||' + topBlade + '|' + theme + '|' + needGold;
   React.useEffect(() => {
-    let live = true; const made = [];
-    Promise.all(['blade', 'ratchet', 'bit'].map(async type => {
-      const name = parts[type];
-      if (!name) return [type, ''];
-      if (CD_PARTS[cd_low(name)]) return [type, CD_ART + CD_PARTS[cd_low(name)]];
-      const blob = typeof window.pd_getPartPicture === 'function' ? await rg_withTimeout(window.pd_getPartPicture(name, type).catch(() => null), 15000) : null;
-      if (!blob) return [type, null];
-      const url = URL.createObjectURL(blob); made.push(url);
-      return [type, url];
-    })).then(list => { if (live) setPics({ key, got: Object.fromEntries(list) }); });
-    return () => { live = false; made.forEach(u => URL.revokeObjectURL(u)); };
+    let live = true;
+    (async () => {
+      const parts = await Promise.all(tiles.map(t => (t.name ? cd_picture(t.name, t.kind).catch(() => null) : null)));
+      if (!live) return;
+      const art = topBlade ? await cd_blade(topBlade, theme, needGold).catch(err => { console.error('Card artwork failed:', err); return null; }) : null;
+      if (live) setPics({ key, got: { parts, art } });
+    })();
+    return () => { live = false; };
   }, [key]);
   return pics.key === key ? pics.got : null;
+}
+
+// The chosen photo, placed on the card with the cut-paper edge added. A finished photo from the template is used exactly as it is.
+function useCdPhoto(photo, edge, frame) {
+  const [done, setDone] = React.useState({ photo: null, url: '' });
+  const ready = photo && photo.info.edged === edge && Math.abs(photo.img.naturalWidth / photo.img.naturalHeight - 1360 / 2156) < 0.01;
+  const wrong = photo && photo.info.edged && photo.info.edged !== edge;
+  React.useEffect(() => {
+    if (!photo || ready || wrong) return;
+    let live = true, url = '';
+    const t = setTimeout(() => {
+      window.NCBLCardArt.photo(photo.img, photo.info, edge, frame).toBlob(b => {
+        if (!live || !b) return;
+        url = URL.createObjectURL(b); setDone({ photo, url });
+      }, 'image/png');
+    }, 150);
+    return () => { live = false; clearTimeout(t); if (url) setTimeout(() => URL.revokeObjectURL(url), 5000); };
+  }, [photo, edge, frame.zoom, frame.x, frame.y]);
+  if (!photo) return { url: '', note: '' };
+  if (wrong) return { url: '', note: 'This photo already has a ' + (photo.info.edged === '#D6A53A' ? 'gold' : 'white') + ' paper edge, and this card needs a ' + (edge === '#D6A53A' ? 'gold' : 'white') + ' one. Choose the cut-out photo without an edge.' };
+  if (ready) return { url: photo.url, note: '', fixed: true };
+  return done.photo === photo ? { url: done.url, note: '' } : { url: '', note: 'Adding the paper edge…' };
+}
+const CD_FRAME = { zoom: 1, x: 0, y: 0 };
+function CdFrame({ frame, onChange }) {
+  const row = (k, label, min, max, step) => <label className="cd-slide"><b>{label}</b><input type="range" min={min} max={max} step={step} value={frame[k]} onChange={e => onChange({ ...frame, [k]: Number(e.target.value) })} /></label>;
+  return <div>{row('zoom', 'Size', 0.6, 2, 0.02)}{row('x', 'Left / right', -300, 300, 5)}{row('y', 'Up / down', -200, 300, 5)}</div>;
 }
 
 // One real card, or the list of what is missing.
@@ -18188,49 +18272,60 @@ function CdFace({ id, title, html, missing, waiting, fontsReady, children }) {
   );
 }
 
-function CdPick({ label, onPick }) {
+// person = a cut-out photo of the player (checked for a see-through background); otherwise any picture.
+function CdPick({ label, person, onPick }) {
   function choose(e) {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
-    const url = URL.createObjectURL(file), test = new Image();
-    test.onload = () => onPick(url, '');
-    test.onerror = () => { URL.revokeObjectURL(url); onPick('', 'That file is not a picture this browser can open.'); };
-    test.src = url;
+    const url = URL.createObjectURL(file), img = new Image();
+    const fail = why => { URL.revokeObjectURL(url); onPick(null, why); };
+    img.onload = () => {
+      const info = person ? window.NCBLCardArt.readPhoto(img) : {};
+      if (info.problem) fail(info.problem); else onPick({ url, img, info }, '');
+    };
+    img.onerror = () => fail('That file is not a picture this browser can open.');
+    img.src = url;
   }
   return <label className="cd-btn">{label}<input className="cd-file" type="file" accept="image/*" onChange={choose} /></label>;
 }
 
 function CdPlayerCards({ player, season, events, links, fontsReady }) {
   const first = React.useMemo(() => cd_playerCards(player, season, events, links, null), [player, season, events, links]);
-  const pics = useCdPictures(first.parts);
+  const pics = useCdPictures(first.parts.tiles, first.topBlade, first.theme, first.wins.length > 0);
   const d = React.useMemo(() => cd_playerCards(player, season, events, links, pics), [player, season, events, links, pics]);
-  const [own, setOwn] = React.useState({ photo: '', avatar: '', gold: '' });   // pictures chosen on this device
+  const [photo, setPhoto] = React.useState(null);   // pictures chosen on this device
+  const [avatar, setAvatar] = React.useState(null);
+  const [frame, setFrame] = React.useState(CD_FRAME);
   const [msg, setMsg] = React.useState('');
-  const pick = k => (url, problem) => { setMsg(problem); if (url) setOwn(o => { if (o[k]) URL.revokeObjectURL(o[k]); return { ...o, [k]: url }; }); };
-  const art = d.art, waiting = !pics;
+  const white = useCdPhoto(photo, window.NCBLCardArt.PAPER_EDGE, frame), gold = useCdPhoto(d.wins.length ? photo : null, window.NCBLCardArt.GOLD_EDGE, frame);
+  const pickPhoto = (got, problem) => { setMsg(problem); if (got) { setPhoto(got); setFrame(CD_FRAME); } };
+  const waiting = !pics;
   const draw = (list, fn) => (list.length || waiting ? '' : fn());
-  const front = draw(d.missing.front, () => window.NCBLCards.renderFront({ ...d.base, type: own.photo ? 'base' : 'nophoto', theme: art.theme, label: d.label,
-    art: { ...d.base.art, photo: own.photo, avatar: own.avatar, bladeDots: CD_ART + art.dots, bladeBack: CD_ART + art.back } }));
+  const front = draw(d.missing.front, () => window.NCBLCards.renderFront({ ...d.base, type: photo ? 'base' : 'nophoto', theme: d.theme, label: d.label,
+    art: { ...d.base.art, photo: white.url || CD_BLANK, avatar: avatar ? avatar.url : '', bladeDots: pics.art.dots, bladeBack: pics.art.back } }));
   const back = draw(d.missing.back, () => window.NCBLCards.renderBack(d.base));
+  const choose = <CdPick person label={photo ? 'Change photo' : 'Choose cut-out photo'} onPick={pickPhoto} />;
   return (
     <div>
-      <p className="cd-note">Top combo: {d.base.combo.blade} {d.base.combo.ratchet} {d.base.combo.bit}, used in {d.comboBattles} battles. Print downloads for real players are off until card numbers are decided.</p>
+      <p className="cd-note">Top combo: {d.base.combo.blade} {d.base.combo.ratchet} {d.base.combo.bit}, used in {d.comboBattles} battles. Background: {d.topBlade}, the most used blade. Print downloads for real players are off until card numbers are decided.</p>
       {d.base.events.length > 8 && <p className="cd-msg">This player has {d.base.events.length} events, so the table on the back will print very small.</p>}
       {msg && <p className="cd-msg cd-bad" role="alert">{msg}</p>}
       <div className="cd-list">
         <CdFace id="front" title="Front" html={front} missing={d.missing.front} waiting={waiting} fontsReady={fontsReady}>
-          <div className="cd-row"><CdPick label={own.photo ? 'Change photo' : 'Choose cut-out photo'} onPick={pick('photo')} />{!own.photo && <CdPick label={own.avatar ? 'Change Discord picture' : 'Choose Discord picture'} onPick={pick('avatar')} />}</div>
-          {!own.photo && !own.avatar && <div className="cd-msg">Needs a cut-out photo (paper edge already added) or a Discord picture.</div>}
+          <div className="cd-row">{choose}{!photo && <CdPick label={avatar ? 'Change Discord picture' : 'Choose Discord picture'} onPick={(got, problem) => { setMsg(problem); if (got) setAvatar(got); }} />}</div>
+          {photo && !photo.info.edged && <CdFrame frame={frame} onChange={setFrame} />}
+          <div className="cd-msg">{photo ? white.note : avatar ? '' : 'Needs a cut-out photo (see-through background) or a Discord picture. The paper edge is added for you.'}</div>
         </CdFace>
         <CdFace id="back" title="Back" html={back} missing={d.missing.back} waiting={waiting} fontsReady={fontsReady} />
         {d.wins.map(w => (
           <CdFace key={w.event} id="winner" title={'Winner front: ' + w.event} missing={d.missing.winner} waiting={waiting} fontsReady={fontsReady}
             html={draw(d.missing.winner, () => window.NCBLCards.renderFront({ ...d.base, type: 'winner', theme: 'winner', printRun: w.of,
               label: { isPlace: true, big: '1st', line1: w.title, line2: 'of ' + w.of + ' players, ' + w.date },
-              art: { ...d.base.art, photo: own.gold || CD_BLANK, bladeDots: CD_ART + art.winnerDots } }))}>
-            <div className="cd-row"><CdPick label={own.gold ? 'Change photo' : 'Choose gold-edge photo'} onPick={pick('gold')} /></div>
-            {!own.gold && <div className="cd-msg">Needs a cut-out photo with the gold paper edge.</div>}
+              art: { ...d.base.art, photo: gold.url || CD_BLANK, bladeDots: pics.art.gold } }))}>
+            <div className="cd-row">{choose}</div>
+            {photo && !photo.info.edged && <CdFrame frame={frame} onChange={setFrame} />}
+            <div className="cd-msg">{photo ? gold.note : 'Needs a cut-out photo (see-through background). The gold paper edge is added for you.'}</div>
           </CdFace>
         ))}
       </div>
