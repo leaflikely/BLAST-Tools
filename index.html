@@ -2843,6 +2843,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-cards .cd-slide input{flex:1}
   #tool-cards .cd-slide b{width:84px;font-weight:600}
   #tool-cards .cd-missing ul{margin:8px 0 0 18px}
+  #tool-cards .cd-bg{margin-top:14px;max-width:320px}
   #tool-cards .cd-parts{display:flex;flex-direction:column;gap:18px;margin-top:14px;max-width:960px}
   #tool-cards .cd-part{border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:14px}
   #tool-cards .cd-part-name{font-weight:700;font-size:15px}
@@ -18050,6 +18051,7 @@ const CD_COLORS = {
   pink: ['Clock Mirage', 'Antler', 'Blitz', 'Ghost Circle', 'Hells Chain', 'Tusk Mammoth'],
   dark: ['Black Shell', 'Dark', 'Darth Vader', 'Hunt', 'Miles Morales', 'Venom']
 };
+const CD_BG_BLADES = Object.values(CD_COLORS).flat().sort((a, b) => a.localeCompare(b));   // blades that have a color set, for the background choice
 const CD_COLORS_APPROVED = true;    // Leaf approved the eight color sets on 2026-12-22
 // Blades with finished artwork files. Every other blade's artwork is made in the browser by cards/card-art.js.
 const CD_FILES = {
@@ -18177,7 +18179,8 @@ function cd_finish(event, playerLow, links) {
 
 // Everything the cards need for one player, plus a plain list of what is missing for each card.
 // pics = what useCdPictures found, or null while it is still working.
-function cd_playerCards(p, season, events, links, pics) {
+// bg = a background blade chosen by staff; without one the background is the top combo's blade (Leaf, 2026-12-22).
+function cd_playerCards(p, season, events, links, pics, bg) {
   const low = cd_low(p.name), short = n => (season.short[n] || '').trim() || n;
   const all = [], front = [], back = [], winner = [];
   if (!season.name.trim()) all.push('The season needs a name.');
@@ -18186,10 +18189,7 @@ function cd_playerCards(p, season, events, links, pics) {
   if (!combo) all.push('No combo is recorded for this player.');
   const parts = combo ? cd_parts(combo.name) : { blade: '', ratchet: '', bit: '', tiles: [], lead: '' };
   if (combo && parts.broken) back.push('The combo "' + combo.name + '" is missing a part in the battle data, or has a part this site does not know.');
-  // The background is the blade used in the most battles, counted across all of the player's combos.
-  const uses = new Map();
-  p.combos.forEach(c => { const b = cd_parts(c.name).lead; if (b) uses.set(b, (uses.get(b) || 0) + c.w + c.l); });
-  const topBlade = [...uses.entries()].sort((a, b) => b[1] - a[1] || (b[0] === parts.lead) - (a[0] === parts.lead)).map(x => x[0])[0] || '';
+  const topBlade = (bg && cd_theme(bg) ? bg : '') || parts.lead;
   const theme = cd_theme(topBlade);
   if (topBlade && !theme) front.push('No colors chosen yet for ' + topBlade + '.');
   else if (topBlade && !CD_COLORS_APPROVED && !CD_FILES[cd_low(topBlade)]) front.push('The colors for ' + topBlade + ' are waiting for approval.');
@@ -18420,12 +18420,13 @@ function CdPartRow({ part, chosen, onChoose, onNew, refresh }) {
 }
 
 function CdPlayerCards({ player, season, events, links, fontsReady }) {
-  const first = React.useMemo(() => cd_playerCards(player, season, events, links, null), [player, season, events, links]);
   const who = cd_low(player.name);
   const [picks, setPicks] = React.useState(() => cd_loadPicks(who));
+  const bg = picks.__background || '';
+  const first = React.useMemo(() => cd_playerCards(player, season, events, links, null, bg), [player, season, events, links, bg]);
   const [rev, bump] = React.useReducer(x => x + 1, 0);
   const pics = useCdPictures(first.parts.tiles, first.topBlade, first.theme, first.wins.length > 0, picks, rev);
-  const d = React.useMemo(() => cd_playerCards(player, season, events, links, pics), [player, season, events, links, pics]);
+  const d = React.useMemo(() => cd_playerCards(player, season, events, links, pics, bg), [player, season, events, links, pics, bg]);
   const [photo, setPhoto] = React.useState(null);   // pictures chosen on this device
   const [avatar, setAvatar] = React.useState(null);
   const [frame, setFrame] = React.useState(CD_FRAME);
@@ -18443,7 +18444,7 @@ function CdPlayerCards({ player, season, events, links, fontsReady }) {
   if (first.topBlade && !partList.some(x => cd_low(x.name) === cd_low(first.topBlade))) partList.push({ name: first.topBlade, type: 'blade', what: 'background blade' });
   return (
     <div>
-      <p className="cd-note">Top combo: {d.base.combo.blade} {d.base.combo.ratchet} {d.base.combo.bit}, used in {d.comboBattles} battles. Background: {d.topBlade}, the most used blade. Print downloads for real players are off until card numbers are decided.</p>
+      <p className="cd-note">Top combo: {d.base.combo.blade} {d.base.combo.ratchet} {d.base.combo.bit}, used in {d.comboBattles} battles. Background: {d.topBlade}{bg ? ' (chosen below)' : ', the blade of the top combo'}. Print downloads for real players are off until card numbers are decided.</p>
       {d.base.events.length > 8 && <p className="cd-msg">This player has {d.base.events.length} events, so the table on the back will print very small.</p>}
       {msg && <p className="cd-msg cd-bad" role="alert">{msg}</p>}
       <div className="cd-list">
@@ -18466,6 +18467,10 @@ function CdPlayerCards({ player, season, events, links, fontsReady }) {
       </div>
       <h3>Part pictures</h3>
       <p className="cd-note">Tap a picture to use that color on this player's cards. The blade's color also changes the background. New pictures go into the same picture library as the Podium tab.</p>
+      <label className="cd-field cd-bg">Background blade<select className="cd-input" id="cd-bg" value={bg} onChange={e => choosePart('__background', e.target.value)}>
+        <option value="">Top combo's blade ({first.parts.lead || 'none'})</option>
+        {CD_BG_BLADES.map(b => <option key={b} value={b}>{b}</option>)}
+      </select></label>
       <div className="cd-parts">{partList.map(x => <CdPartRow key={x.name} part={x} chosen={picks[cd_low(x.name)]} onChoose={k => choosePart(x.name, k)} onNew={bump} refresh={(pics ? 'done' : 'busy') + rev} />)}</div>
     </div>
   );
