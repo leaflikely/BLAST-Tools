@@ -27,10 +27,6 @@
 
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-  /* A picture fitted inside a fixed box, so a picture of another shape (another color of the part) is never bigger. */
-  function box(src, alt, x, y, w, h, rot) {
-    return `<img src="${esc(src)}" alt="${esc(alt)}" style="position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: ${h}px; max-width: none; object-fit: contain${rot ? `; transform: rotate(${rot}deg)` : ''}">`;
-  }
   function img(src, alt, x, y, w, rot) {
     return `<img src="${esc(src)}" alt="${esc(alt)}" style="position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: auto; max-width: none${rot ? `; transform: rotate(${rot}deg)` : ''}">`;
   }
@@ -94,7 +90,7 @@
     } else {
       if (a.bladeBack) p.push(img(a.bladeBack, '', -52, -20, 1080, 7));
       p.push(img(a.bladeDots, '', -72, -52, 1080), img(a.photo, card.name, -20, 80, 850));
-      p.push(rail(frontCurve, t.panel, PAPER), box(a.blade, card.combo.blade, 548, 520, 400, 375, -14));
+      p.push(rail(frontCurve, t.panel, PAPER), frontParts(partList(card)));
     }
     if (card.type === 'winner') p.push(`<div style="position: absolute; left: 46px; top: 60px; width: 164px; height: 82px; box-sizing: border-box; background: ${PAPER}; color: ${BLACK}; padding: 0 18px; display: flex; align-items: center; justify-content: flex-end; transform: rotate(-3deg); clip-path: polygon(0 3%, 99% 0, 100% 97%, 1.4% 100%)"><span style="font-size: 40px; font-weight: 700">/ ${esc(card.printRun)}</span></div>`);
     p.push(label(card.label, t));
@@ -102,21 +98,53 @@
     p.push(`<p style="position: absolute; left: 50px; top: 1259px; margin: 0; font-size: 36px; line-height: 42px; font-weight: 700; color: ${t.footer}">NCBL ${esc(card.season)}</p>
 <div style="position: absolute; right: 48px; top: 1216px; width: 520px; text-align: right; color: ${t.footer}">
 <p data-fit="520" style="margin: 0; font-size: 40px; line-height: 44px; font-weight: 700; white-space: nowrap">${esc(card.combo.blade)} ${esc(card.combo.ratchet)} ${esc(card.combo.bit)}</p>
-<p style="margin: 0; font-size: 36px; line-height: 42px; font-weight: 600">${esc(card.combo.ppb)} PPB</p></div>`);
+<p style="margin: 0; font-size: 36px; line-height: 42px; font-weight: 600">${card.combo.battles ? esc(card.combo.battles) + ' battles' : esc(card.combo.ppb) + ' PPB'}</p></div>`);
     return shell(t.bg, PAPER, p.join('\n'));
   }
 
-  /* Any number of parts, side by side in the combo strip, each centered on the strip. part: { src, name, kind } */
-  function partRow(parts) {
-    const share = { blade: 1.55, over: 1.05, assist: 1.1, chip: 0.8, ratchet: 1, bit: 0.9 };
-    const left = 34, width = 566, total = parts.reduce((n, q) => n + share[q.kind], 0), unit = Math.min(width / total, 172);
-    let x = left + (width - unit * total) / 2;
-    return parts.map((q) => {
-      const w = unit * share[q.kind], h = 164, big = Math.min(w * 1.06, h);   /* 164 keeps even a tilted blade inside the gold lines (strip inside: 976 to 1170) */
-      const out = `<div style="position: absolute; left: ${(x + w / 2 - big / 2).toFixed(1)}px; top: ${(1073 - h / 2).toFixed(1)}px; width: ${big.toFixed(1)}px; height: ${h}px; display: flex; align-items: center; justify-content: center"><img src="${esc(q.src)}" alt="${esc(q.name)}" style="display: block; width: 100%; height: 100%; object-fit: contain${q.kind === 'blade' ? '; transform: rotate(-14deg)' : ''}"></div>`;
-      x += w;
+  /* PART PICTURES. Sizes follow real life: blade biggest, ratchet a bit smaller, bit smaller (Leaf, 2026-12-22).
+     Size = the picture's longest side on the back, in card pixels. part: { src, name, kind, ratio } where ratio is
+     width / height of the picture with its see-through margins cut off (1 when unknown). */
+  const PART_SIZE = { blade: 172, over: 126, assist: 132, chip: 92, ratchet: 140, bit: 116 };
+  const BLADE_KINDS = ['chip', 'blade', 'over', 'assist'];
+  function partList(card) {
+    return card.parts || [{ src: card.art.blade, name: card.combo.blade, kind: 'blade' }, { src: card.art.ratchet, name: card.combo.ratchet, kind: 'ratchet' }, { src: card.art.bit, name: card.combo.bit, kind: 'bit' }];
+  }
+  /* The size of every picture in one row, scaled so the row is never wider than maxW. Same gap between every picture. */
+  function measure(parts, scale, maxW, gap) {
+    let sizes = parts.map((q) => { const s = (PART_SIZE[q.kind] || 120) * scale, r = q.ratio || 1; return r >= 1 ? { w: s, h: s / r } : { w: s * r, h: s }; });
+    const gaps = gap * Math.max(0, parts.length - 1), wide = sizes.reduce((n, z) => n + z.w, 0);
+    if (wide + gaps > maxW) { const f = (maxW - gaps) / wide; sizes = sizes.map((z) => ({ w: z.w * f, h: z.h * f })); }
+    return { parts, sizes, gap, w: sizes.reduce((n, z) => n + z.w, 0) + gaps, h: Math.max(0, ...sizes.map((z) => z.h)) };
+  }
+  /* A measured row, centered on (cx, cy). */
+  function place(m, cx, cy) {
+    let x = cx - m.w / 2;
+    return m.parts.map((q, i) => {
+      const z = m.sizes[i], out = `<img src="${esc(q.src)}" alt="${esc(q.name)}" style="position: absolute; left: ${x.toFixed(1)}px; top: ${(cy - z.h / 2).toFixed(1)}px; width: ${z.w.toFixed(1)}px; height: ${z.h.toFixed(1)}px; max-width: none; object-fit: contain${q.kind === 'blade' ? '; transform: rotate(-14deg)' : ''}">`;
+      x += z.w + m.gap;
       return out;
     }).join('');
+  }
+  /* Back: one row in the combo strip, kept inside the gold lines (strip inside: 976 to 1170). */
+  function partRow(parts) {
+    let m = measure(parts, 1, 566, 22);
+    if (m.h > 172) m = measure(parts, 172 / m.h, 566, 22);
+    return place(m, 34 + 566 / 2, 1073);
+  }
+  /* Front: the blade pieces on top, ratchet and bit underneath, on the right side above the name. */
+  function frontParts(parts) {
+    const top = parts.filter((q) => BLADE_KINDS.includes(q.kind)), low = parts.filter((q) => !BLADE_KINDS.includes(q.kind));
+    const areaW = 420, areaH = 600, gapY = 16, both = top.length && low.length;
+    let scale = 1.75, a, b, h;
+    for (let n = 0; n < 4; n++) {
+      a = measure(top, scale, areaW, 14); b = measure(low, scale, areaW, 24);
+      h = a.h + b.h + (both ? gapY : 0);
+      if (h <= areaH) break;
+      scale *= areaH / h;
+    }
+    const y = 300 + (areaH - h) / 2;
+    return place(a, 742, y + a.h / 2) + place(b, 742, y + a.h + (both ? gapY : 0) + b.h / 2);
   }
 
   /* The back has the same league colors for every player. */
@@ -150,7 +178,7 @@
     p.push(`<div style="position: absolute; left: -48px; top: 968px; width: 1056px; height: 210px; background: ${LOGO_BLUE_DARK}; border-top: 8px solid ${LOGO_GOLD}; border-bottom: 8px solid ${LOGO_GOLD}; box-sizing: border-box"></div>`);
     /* card.parts (optional) lists the combo's pictures when it is not simply blade + ratchet + bit: two-part combos and CX blades. */
     /* Every picture is fitted inside the strip's gold lines, whatever its shape (Leaf, 2026-12-22). */
-    p.push(partRow(card.parts || [{ src: a.blade, name: card.combo.blade, kind: 'blade' }, { src: a.ratchet, name: card.combo.ratchet, kind: 'ratchet' }, { src: a.bit, name: card.combo.bit, kind: 'bit' }]));
+    p.push(partRow(partList(card)));
     p.push(`<div style="position: absolute; left: 618px; top: 992px; width: 296px; color: ${PAPER}">
 <p style="margin: 0; font-size: 31px; line-height: 38px; font-weight: 600">Top combo</p>
 <p data-fit="294" style="margin: 0; font-size: 40px; line-height: 42px; font-weight: 700; white-space: nowrap">${esc(card.combo.blade)}</p>

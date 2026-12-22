@@ -17,7 +17,7 @@
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin="anonymous"></script>
   <!-- Player card design (Cards tab). cards/cards.js and cards/cards.css are the approved design: do not restyle them. -->
   <link rel="stylesheet" href="cards/cards.css?v=1">
-  <script src="cards/cards.js?v=3"></script>
+  <script src="cards/cards.js?v=4"></script>
   <script src="cards/card-art.js?v=1"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
@@ -18059,7 +18059,6 @@ const CD_FILES = {
   'wizard rod': { dots: 'wizard-rod-dots-color.png', back: 'wizard-rod-back-red.png' }
 };
 const cd_theme = blade => Object.keys(CD_COLORS).find(k => CD_COLORS[k].some(b => cd_low(b) === cd_low(blade))) || '';
-const CD_PARTS = { 'cobalt dragoon': 'cobalt-dragoon.png', '9-60': '9-60.png', 'elevate': 'elevate.png' };   // cleaned-up part pictures made for the cards
 const CD_LINE1 = { sets: 'of sets won', ppb: 'PPB', matches: 'of matches won', battles: 'of battles won' };
 
 const cd_low = v => String(v == null ? '' : v).trim().toLowerCase();
@@ -18211,26 +18210,37 @@ function cd_playerCards(p, season, events, links, pics, bg) {
     if (topBlade && !pics.art) [front, winner].forEach(x => { const why = 'No picture found for ' + topBlade + '. Use "Get colors from wiki" or "Upload a color" under Part pictures below.'; if (!x.includes(why)) x.push(why); });
   }
   const src = kind => { const i = parts.tiles.findIndex(t => t.kind === kind); return pics && i >= 0 ? pics.parts[i] : ''; };
-  const plain = parts.tiles.map(t => t.kind).join() === 'blade,ratchet,bit';
   const best = stats && window.NCBLCards.pickBestStat(stats), bestStat = stats && stats.find(s => s.key === best);
   const base = {
     name: p.name, season: season.name.trim(), record: p.matchW + '–' + p.matchL, cardNumber: '[NO.]',
-    combo: { blade: parts.blade, ratchet: parts.ratchet, bit: parts.bit, ppb: combo ? cd_ppb(combo.pts / (combo.w + combo.l)) : '' },
+    combo: { blade: parts.blade, ratchet: parts.ratchet, bit: parts.bit, ppb: combo ? cd_ppb(combo.pts / (combo.w + combo.l)) : '', battles: combo ? combo.w + combo.l : 0 },
     stats, bestStat: best, events: table, seasonTotals: { battlesWon: cd_pct(p.values.battles), ppb: cd_ppb(p.values.ppb) },
     art: { logo: CD_ART + 'ncbl-logo.png', blade: src('blade'), ratchet: src('ratchet'), bit: src('bit') },
-    ...(plain ? {} : { parts: parts.tiles.map((t, i) => ({ src: pics ? pics.parts[i] : '', name: t.name, kind: t.kind })) })
+    parts: parts.tiles.map((t, i) => ({ src: pics ? pics.parts[i] : '', name: t.name, kind: t.kind, ratio: pics && pics.parts[i] ? cd_ratio(pics.parts[i]) : 1 }))
   };
   return { base, parts, theme, topBlade, wins, comboBattles: combo ? combo.w + combo.l : 0,
     label: bestStat && { big: bestStat.value, line1: CD_LINE1[best], line2: 'Top ' + bestStat.topPercent + '% in the league' },
     missing: { front: all.concat(front), back: all.concat(back), winner: all.concat(winner) } };
 }
 
-// A part's picture as an address. key = the picture chosen under "Part pictures" ('main' or a color); without one,
-// the picture made for the cards when it exists, otherwise the same picture the Podium uses. null when there is none.
-const cd_pictureCache = new Map();
+// A part's picture as an address, with its see-through margins cut off so pictures line up evenly on the card.
+// key = the picture chosen under "Part pictures" ('main' or a color); without one, the picture the Podium uses.
+// null when there is none. cd_ratio(url) gives the trimmed picture's width / height.
+const cd_pictureCache = new Map(), cd_ratios = new Map();
+const cd_ratio = url => cd_ratios.get(url) || 1;
+async function cd_trim(blob) {
+  const bm = await createImageBitmap(blob);
+  const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+  const x = c.getContext('2d'); x.drawImage(bm, 0, 0);
+  const px = x.getImageData(0, 0, c.width, c.height).data;
+  let l = c.width, t = c.height, r = -1, btm = -1;
+  for (let y = 0; y < c.height; y++) for (let i = 0; i < c.width; i++) if (px[(y * c.width + i) * 4 + 3] > 12) { if (i < l) l = i; if (i > r) r = i; if (y < t) t = y; if (y > btm) btm = y; }
+  if (r < 0 || (l === 0 && t === 0 && r === c.width - 1 && btm === c.height - 1)) return { blob, ratio: c.width / c.height };
+  const w = r - l + 1, h = btm - t + 1, out = document.createElement('canvas'); out.width = w; out.height = h;
+  out.getContext('2d').drawImage(c, l, t, w, h, 0, 0, w, h);
+  return { blob: await new Promise(ok => out.toBlob(b => ok(b || blob), 'image/png')), ratio: w / h };
+}
 function cd_picture(name, kind, key) {
-  const file = CD_PARTS[cd_low(name)];
-  if (file && (!key || key === 'main')) return Promise.resolve(CD_ART + file);
   const id = cd_low(name) + '|' + (key || '');
   if (!cd_pictureCache.has(id)) cd_pictureCache.set(id, (async () => {
     const type = kind === 'ratchet' || kind === 'bit' ? kind : 'blade';
@@ -18238,7 +18248,10 @@ function cd_picture(name, kind, key) {
     const blob = key && pd ? await pd.blob(name, key).catch(() => null)
       : typeof window.pd_getPartPicture === 'function' ? await rg_withTimeout(window.pd_getPartPicture(name, type).catch(() => null), 30000) : null;
     if (!blob) { cd_pictureCache.delete(id); return null; }   // ask again next time
-    return URL.createObjectURL(blob);
+    const got = await cd_trim(blob).catch(() => ({ blob, ratio: 1 }));
+    const url = URL.createObjectURL(got.blob);
+    cd_ratios.set(url, got.ratio);
+    return url;
   })());
   return cd_pictureCache.get(id);
 }
