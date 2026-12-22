@@ -27,6 +27,10 @@
 
   const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+  /* A picture fitted inside a fixed box, so a picture of another shape (another color of the part) is never bigger. */
+  function box(src, alt, x, y, w, h, rot) {
+    return `<img src="${esc(src)}" alt="${esc(alt)}" style="position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: ${h}px; max-width: none; object-fit: contain${rot ? `; transform: rotate(${rot}deg)` : ''}">`;
+  }
   function img(src, alt, x, y, w, rot) {
     return `<img src="${esc(src)}" alt="${esc(alt)}" style="position: absolute; left: ${x}px; top: ${y}px; width: ${w}px; height: auto; max-width: none${rot ? `; transform: rotate(${rot}deg)` : ''}">`;
   }
@@ -90,7 +94,7 @@
     } else {
       if (a.bladeBack) p.push(img(a.bladeBack, '', -52, -20, 1080, 7));
       p.push(img(a.bladeDots, '', -72, -52, 1080), img(a.photo, card.name, -20, 80, 850));
-      p.push(rail(frontCurve, t.panel, PAPER), img(a.blade, card.combo.blade, 548, 520, 400, -14));
+      p.push(rail(frontCurve, t.panel, PAPER), box(a.blade, card.combo.blade, 548, 520, 400, 375, -14));
     }
     if (card.type === 'winner') p.push(`<div style="position: absolute; left: 46px; top: 60px; width: 164px; height: 82px; box-sizing: border-box; background: ${PAPER}; color: ${BLACK}; padding: 0 18px; display: flex; align-items: center; justify-content: flex-end; transform: rotate(-3deg); clip-path: polygon(0 3%, 99% 0, 100% 97%, 1.4% 100%)"><span style="font-size: 40px; font-weight: 700">/ ${esc(card.printRun)}</span></div>`);
     p.push(label(card.label, t));
@@ -98,7 +102,7 @@
     p.push(`<p style="position: absolute; left: 50px; top: 1259px; margin: 0; font-size: 36px; line-height: 42px; font-weight: 700; color: ${t.footer}">NCBL ${esc(card.season)}</p>
 <div style="position: absolute; right: 48px; top: 1216px; width: 520px; text-align: right; color: ${t.footer}">
 <p data-fit="520" style="margin: 0; font-size: 40px; line-height: 44px; font-weight: 700; white-space: nowrap">${esc(card.combo.blade)} ${esc(card.combo.ratchet)} ${esc(card.combo.bit)}</p>
-<p style="margin: 0; font-size: 36px; line-height: 42px; font-weight: 600">${esc(card.combo.ppb)} points per battle</p></div>`);
+<p style="margin: 0; font-size: 36px; line-height: 42px; font-weight: 600">${esc(card.combo.ppb)} PPB</p></div>`);
     return shell(t.bg, PAPER, p.join('\n'));
   }
 
@@ -108,7 +112,7 @@
     const left = 34, width = 566, total = parts.reduce((n, q) => n + share[q.kind], 0), unit = Math.min(width / total, 172);
     let x = left + (width - unit * total) / 2;
     return parts.map((q) => {
-      const w = unit * share[q.kind], h = q.kind === 'blade' ? 266 : 178, big = Math.min(w * 1.06, h);
+      const w = unit * share[q.kind], h = 164, big = Math.min(w * 1.06, h);   /* 164 keeps even a tilted blade inside the gold lines (strip inside: 976 to 1170) */
       const out = `<div style="position: absolute; left: ${(x + w / 2 - big / 2).toFixed(1)}px; top: ${(1073 - h / 2).toFixed(1)}px; width: ${big.toFixed(1)}px; height: ${h}px; display: flex; align-items: center; justify-content: center"><img src="${esc(q.src)}" alt="${esc(q.name)}" style="display: block; width: 100%; height: 100%; object-fit: contain${q.kind === 'blade' ? '; transform: rotate(-14deg)' : ''}"></div>`;
       x += w;
       return out;
@@ -138,22 +142,21 @@
     const cell = `padding-top: ${pad * 11 / 23}px; padding-bottom: ${pad * 12 / 23}px; font-size: ${fs}px; line-height: ${lh}px`;
     const align = ['left', 'left', 'left', 'right', 'right'], widths = [31, 15, 20, 17, 17];
     const td = (v, i, extra) => i === 0 ? `<th scope="row" style="text-align: left; ${cell}; font-weight: 700${extra}">${esc(v)}</th>` : `<td style="text-align: ${align[i]}; ${cell}${extra}">${esc(v)}</td>`;
-    p.push(`<table class="ncbl-log" style="position: absolute; left: 34px; top: 524px; width: 892px"><thead><tr>${['Event', 'Date', 'Finish', 'Battles won', 'Pts / battle'].map((h, i) => `<th scope="col" style="width: ${widths[i]}%; text-align: ${align[i]}">${h}</th>`).join('')}</tr></thead><tbody>${card.events.map((e) => {
+    p.push(`<table class="ncbl-log" style="position: absolute; left: 34px; top: 524px; width: 892px"><thead><tr>${['Event', 'Date', 'Finish', 'Battles won', 'PPB'].map((h, i) => `<th scope="col" style="width: ${widths[i]}%; text-align: ${align[i]}">${h}</th>`).join('')}</tr></thead><tbody>${card.events.map((e) => {
       const x = e.won ? `; background: ${LOGO_GOLD}; font-weight: 700` : '';
       return '<tr>' + [e.event, e.date, e.finish, e.battlesWon, e.ppb].map((v, i) => td(v, i, x)).join('') + '</tr>';
     }).join('')}</tbody><tfoot><tr>${[card.season, '', '', card.seasonTotals.battlesWon, card.seasonTotals.ppb].map((v, i) => td(v, i, '; font-weight: 700')).join('')}</tr></tfoot></table>`);
 
     p.push(`<div style="position: absolute; left: -48px; top: 968px; width: 1056px; height: 210px; background: ${LOGO_BLUE_DARK}; border-top: 8px solid ${LOGO_GOLD}; border-bottom: 8px solid ${LOGO_GOLD}; box-sizing: border-box"></div>`);
     /* card.parts (optional) lists the combo's pictures when it is not simply blade + ratchet + bit: two-part combos and CX blades. */
-    if (card.parts) p.push(partRow(card.parts));
-    else p.push(img(a.blade, card.combo.blade, 26, 942, 266, -14), img(a.ratchet, card.combo.ratchet, 292, 984, 168), img(a.bit, card.combo.bit, 456, 982, 150));
+    /* Every picture is fitted inside the strip's gold lines, whatever its shape (Leaf, 2026-12-22). */
+    p.push(partRow(card.parts || [{ src: a.blade, name: card.combo.blade, kind: 'blade' }, { src: a.ratchet, name: card.combo.ratchet, kind: 'ratchet' }, { src: a.bit, name: card.combo.bit, kind: 'bit' }]));
     p.push(`<div style="position: absolute; left: 618px; top: 992px; width: 296px; color: ${PAPER}">
 <p style="margin: 0; font-size: 31px; line-height: 38px; font-weight: 600">Top combo</p>
 <p data-fit="294" style="margin: 0; font-size: 40px; line-height: 42px; font-weight: 700; white-space: nowrap">${esc(card.combo.blade)}</p>
 <p data-fit="294" style="margin: 0; font-size: 40px; line-height: 42px; font-weight: 700; white-space: nowrap">${esc(card.combo.ratchet)} ${esc(card.combo.bit)}</p>
-<p style="margin: 2px 0 0; font-size: 31px; line-height: 38px; font-weight: 600; white-space: nowrap; letter-spacing: -0.2px">${esc(card.combo.ppb)} points per battle</p></div>
-<div style="position: absolute; left: 48px; top: 1216px; width: 864px; display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; font-size: 28px; line-height: 35px; font-weight: 500">
-<p style="margin: 0">Points per battle: points won minus points lost,<br>averaged over every battle. Stats recorded with NC BLAST.</p>
+<p style="margin: 2px 0 0; font-size: 31px; line-height: 38px; font-weight: 600; white-space: nowrap; letter-spacing: -0.2px">${esc(card.combo.ppb)} PPB</p></div>
+<div style="position: absolute; left: 48px; top: 1216px; width: 864px; display: flex; justify-content: flex-end; align-items: flex-end; font-size: 28px; line-height: 35px; font-weight: 500">
 <p style="margin: 0; font-weight: 700; white-space: nowrap">Card ${esc(card.cardNumber)}</p></div>`);
     return shell(PAPER, '#000000', p.join('\n'));
   }

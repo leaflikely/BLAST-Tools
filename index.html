@@ -17,7 +17,7 @@
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin="anonymous"></script>
   <!-- Player card design (Cards tab). cards/cards.js and cards/cards.css are the approved design: do not restyle them. -->
   <link rel="stylesheet" href="cards/cards.css?v=1">
-  <script src="cards/cards.js?v=2"></script>
+  <script src="cards/cards.js?v=3"></script>
   <script src="cards/card-art.js?v=1"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
@@ -17910,7 +17910,7 @@ const CD_PRINT_W = 1650, CD_PRINT_H = 2250;   // 2.75 x 3.75 in (card plus 1/8 i
 function cd_samples() {
   const stats = [
     { key: 'sets', label: 'Sets won', value: '65.7%', topPercent: 3 },
-    { key: 'ppb', label: 'Points per battle', value: '+0.31', topPercent: 3 },
+    { key: 'ppb', label: 'PPB', value: '+0.31', topPercent: 3 },
     { key: 'matches', label: 'Matches won', value: '71.4%', topPercent: 4 },
     { key: 'battles', label: 'Battles won', value: '61.4%', topPercent: 4 }
   ];
@@ -18058,7 +18058,7 @@ const CD_FILES = {
 };
 const cd_theme = blade => Object.keys(CD_COLORS).find(k => CD_COLORS[k].some(b => cd_low(b) === cd_low(blade))) || '';
 const CD_PARTS = { 'cobalt dragoon': 'cobalt-dragoon.png', '9-60': '9-60.png', 'elevate': 'elevate.png' };   // cleaned-up part pictures made for the cards
-const CD_LINE1 = { sets: 'of sets won', ppb: 'points per battle', matches: 'of matches won', battles: 'of battles won' };
+const CD_LINE1 = { sets: 'of sets won', ppb: 'PPB', matches: 'of matches won', battles: 'of battles won' };
 
 const cd_low = v => String(v == null ? '' : v).trim().toLowerCase();
 const cd_pct = v => rg_round1(v * 100).toFixed(1) + '%';
@@ -18193,7 +18193,7 @@ function cd_playerCards(p, season, events, links, pics) {
   const theme = cd_theme(topBlade);
   if (topBlade && !theme) front.push('No colors chosen yet for ' + topBlade + '.');
   else if (topBlade && !CD_COLORS_APPROVED && !CD_FILES[cd_low(topBlade)]) front.push('The colors for ' + topBlade + ' are waiting for approval.');
-  const labels = [['sets', 'Sets won'], ['ppb', 'Points per battle'], ['matches', 'Matches won'], ['battles', 'Battles won']];
+  const labels = [['sets', 'Sets won'], ['ppb', 'PPB'], ['matches', 'Matches won'], ['battles', 'Battles won']];
   let stats = null;
   if (p.events.size < CD_MIN_EVENTS) [front, back].forEach(x => x.push('"Top %" needs ' + CD_MIN_EVENTS + ' events this season. This player has ' + p.events.size + '.'));
   else if (labels.some(([k]) => p.top[k] === undefined)) [front, back].forEach(x => x.push('Not enough finished sets or matches to work out: ' + labels.filter(([k]) => p.top[k] === undefined).map(l => l[1].toLowerCase()).join(', ') + '.'));
