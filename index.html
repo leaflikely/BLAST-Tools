@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="cards/cards.css?v=1">
   <script src="cards/cards.js?v=6"></script>
   <script src="cards/card-art.js?v=1"></script>
+  <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
+  <script src="season/season-report.js?v=1"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
        SHELL STYLES — global to the app shell only (header, nav, data panel).
@@ -2854,6 +2856,25 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-cards .cd-sw span{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:center}
   #tool-cards .cd-sw.cd-on{border-color:var(--teal)}
 
+  /* ── Season Report tab ── */
+  #tool-season .sr-app{padding:24px 32px 48px}
+  #tool-season h2{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:26px;letter-spacing:.5px}
+  #tool-season .sr-note{color:var(--muted);font-size:14px;line-height:1.5;margin-top:6px;max-width:760px}
+  #tool-season .sr-note.sr-bad{color:var(--danger)}
+  #tool-season .sr-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-top:16px}
+  #tool-season .sr-field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)}
+  #tool-season .sr-input{background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font:500 14px 'Barlow',sans-serif;min-width:200px}
+  #tool-season .sr-btn{background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:9px 14px;font:600 14px 'Barlow',sans-serif;cursor:pointer}
+  #tool-season .sr-btn:hover,#tool-season .sr-btn:focus-visible{border-color:var(--teal)}
+  #tool-season .sr-btn:disabled{opacity:.5;cursor:default}
+  #tool-season .sr-events{margin-top:16px}
+  #tool-season .sr-events summary{cursor:pointer;font-weight:600;font-size:14px}
+  #tool-season .sr-event{display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid var(--border);max-width:760px;font-size:14px}
+  #tool-season .sr-event label{display:flex;align-items:center;gap:8px;flex:1;cursor:pointer}
+  #tool-season .sr-event span{color:var(--muted);font-size:13px}
+  #tool-season .sr-pages{display:flex;flex-direction:column;align-items:center;gap:28px;margin-top:24px;overflow-x:auto}
+  #tool-season .sr-page{flex-shrink:0;border-radius:6px}
+
 </style>
 </head>
 <body>
@@ -2877,6 +2898,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   <button class="shell-tab" data-tool="database"><span class="shell-tab-icon">🗄️</span> Database</button>
   <button class="shell-tab" data-tool="podium"><span class="shell-tab-icon">🏅</span> Podium</button>
   <button class="shell-tab" data-tool="cards"><span class="shell-tab-icon">🃏</span> Cards</button>
+  <button class="shell-tab" data-tool="season"><span class="shell-tab-icon">📅</span> Season Report</button>
 </nav>
 
 <div class="shell-data-panel">
@@ -3654,6 +3676,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   </div>
 
   <div class="tool-view" id="tool-cards"><div id="cd-root"></div></div>
+  <div class="tool-view" id="tool-season"><div id="sr-root"></div></div>
 </main>
 
 <script>
@@ -18646,6 +18669,8 @@ function CdSeason({ fontsReady }) {
   const chosen = React.useMemo(() => { const on = new Set(saved.events || cd_season7(events)); return events.filter(e => on.has(e.name)); }, [events, saved.events]);
   const stats = React.useMemo(() => cd_seasonStats(rows, chosen.map(e => e.name), links), [rows, chosen, links, linkMark]);
   const list = React.useMemo(() => [...stats.players.entries()].sort((a, b) => a[1].name.localeCompare(b[1].name)), [stats]);
+  // The Season Report tab uses the same season name and events. A change there shows up here.
+  React.useEffect(() => { const hear = e => setSaved(e.detail); window.addEventListener('sr-season', hear); return () => window.removeEventListener('sr-season', hear); }, []);
   function change(part) {
     const next = { ...saved, events: saved.events || chosen.map(e => e.name), ...part };
     setSaved(next);
@@ -18712,6 +18737,162 @@ document.querySelector('.shell-tab[data-tool="cards"]').addEventListener('click'
   if (!window.NCBLCards) { el.textContent = 'The card design file did not load. Reload the page to try again.'; return; }
   cd_root = ReactDOM.createRoot(el);
   cd_root.render(<CdTab />);
+});
+</script>
+
+<script type="text/babel">
+// ═══════════════════════════════════════════════════════════════════════════
+// TOOL: SEASON REPORT (prefix sr_ / Sr / sr-)
+// Six letter-size pages about one player's whole season. The counting and the page design are in
+// season/season-report.js (window.NCBLSeason). Records, win rates, "Top %" and badges come from the
+// Cards tab's cd_seasonStats, so a player's report and card always show the same numbers. The season
+// name and events are the same saved choice as the Cards tab (CD_STORE).
+// ═══════════════════════════════════════════════════════════════════════════
+const SR_TOOLS = { matchKeys: rg_buildMatchKeyMap, matchKey: rg_getMatchKey, points: rg_finishPtsR };
+const SR_FONTS = 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@500;600;700&display=swap';
+
+function sr_loadSeason() {
+  try { const s = JSON.parse(localStorage.getItem(CD_STORE)); if (s && Array.isArray(s.events)) return { name: String(s.name || ''), events: s.events, short: s.short || {} }; } catch (e) { /* start fresh */ }
+  return { name: CD_SEASON7.name, events: null, short: {} };
+}
+
+// Prints the six pages on their own, so nothing else on the site ends up in the PDF.
+async function sr_print(html, title) {
+  const old = document.getElementById('sr-print'); if (old) old.remove();
+  const f = document.createElement('iframe');
+  f.id = 'sr-print'; f.title = 'Season report for printing'; f.setAttribute('aria-hidden', 'true');
+  f.style.cssText = 'position:fixed;left:-10000px;top:0;width:816px;height:1056px;border:0';
+  const ready = new Promise(ok => { f.onload = ok; });
+  f.srcdoc = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>' + title.replace(/[&<>]/g, '') + '</title><link rel="stylesheet" href="' + SR_FONTS + '"><style>@page{size:816px 1056px;margin:0}*{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}.sr-page{break-after:page;break-inside:avoid}.sr-page:last-child{break-after:auto}' + window.NCBLSeason.CSS + '</style></head><body>' + html + '</body></html>';
+  document.body.appendChild(f);
+  await ready;
+  const d = f.contentDocument;
+  await d.fonts.ready;
+  await Promise.all([...d.images].map(i => i.decode().catch(() => {})));
+  window.NCBLSeason.fit(d.body);
+  const name = document.title;   // Chrome takes the PDF's file name from the page title
+  document.title = title;
+  try { f.contentWindow.focus(); f.contentWindow.print(); } finally { setTimeout(() => { document.title = name; }, 1000); }
+}
+
+function SrReport({ Z, who, season, links }) {
+  const N = window.NCBLSeason;
+  const R = React.useMemo(() => N.report(Z, who), [Z, who]);
+  const [pics, setPics] = React.useState(null);
+  const [busy, setBusy] = React.useState(false);
+  const [msg, setMsg] = React.useState('');
+  const box = React.useRef(null);
+  React.useEffect(() => {
+    let live = true;
+    setPics(null);
+    Promise.all(N.pictures(R, cd_parts).map(async t => [t, await cd_picture(t.name, t.kind).catch(() => null)])).then(list => {
+      if (live) setPics({ got: Object.fromEntries(list.filter(x => x[1]).map(([t, url]) => [t.id, url])), missing: list.filter(x => !x[1]).map(x => x[0].name) });
+    });
+    return () => { live = false; };
+  }, [R]);
+  const html = React.useMemo(() => N.pages(R, {
+    Z, season: season.name.trim() || 'Season', logo: rg_LOGO_SRC, date: cd_date, parts: cd_parts, pics: pics && pics.got,
+    finish: (event, key) => cd_finish(event, key, links),
+    byes: R.mine.some(e => { const b = links[e.name] && links[e.name].byes; return b && Object.keys(b).some(k => cd_low(k) === who && b[k].length); })
+  }).join(''), [R, season.name, pics, links]);
+  React.useLayoutEffect(() => {
+    let live = true;
+    const size = () => { if (live && box.current) N.fit(box.current); };
+    document.fonts.ready.then(size);
+    return () => { live = false; };
+  }, [html]);
+  async function save() {
+    setBusy(true); setMsg('');
+    try { await sr_print(html, [R.p.name, season.name.trim(), 'Season Report'].filter(Boolean).join(' - ')); }
+    catch (err) { console.error('Season report print failed:', err); setMsg('The print window could not open. Reload the page and try again.'); }
+    setBusy(false);
+  }
+  const unlinked = R.mine.filter(e => cd_finish(e.name, who, links).missing);
+  return (
+    <div>
+      <div className="sr-row"><button className="sr-btn" type="button" disabled={!pics || busy} onClick={save}>{pics ? 'Print / Save PDF' : 'Loading part pictures…'}</button></div>
+      <p className="sr-note">In the print window, choose "Save as PDF" and keep "Background graphics" on.</p>
+      {msg && <p className="sr-note sr-bad" role="alert">{msg}</p>}
+      {pics && pics.missing.length > 0 && <p className="sr-note">No picture found for {pics.missing.join(', ')}. You can add one under Part pictures in the Cards tab.</p>}
+      {unlinked.length > 0 && <p className="sr-note">No finishing place found for {unlinked.map(e => e.name).join(', ')}. Link the event to Challonge in the Player Report tab, or check how the name is spelled there.</p>}
+      <div className="sr-pages" ref={box} dangerouslySetInnerHTML={{ __html: html }} />
+    </div>
+  );
+}
+
+function SrTab() {
+  const [, redraw] = React.useReducer(n => n + 1, 0);
+  const [rows, setRows] = React.useState(() => window.SHARED_CSV.text ? tr_parseCSV(window.SHARED_CSV.text) : []);
+  const [saved, setSaved] = React.useState(sr_loadSeason);
+  const [who, setWho] = React.useState('');
+  React.useEffect(() => {
+    window.SHARED_CSV_LISTENERS.push(text => setRows(text ? tr_parseCSV(text) : []));
+    window.NCBLAST_TESTS.onChange(redraw);
+    const tab = document.querySelector('.shell-tab[data-tool="season"]');
+    const open = () => { setSaved(sr_loadSeason()); redraw(); };   // the season may have been changed in the Cards tab
+    tab.addEventListener('click', open);
+    const wait = setInterval(() => { if (rg_CHALLONGE_LINKS_LOADED) { clearInterval(wait); redraw(); } }, 500);
+    return () => { tab.removeEventListener('click', open); clearInterval(wait); };
+  }, []);
+  const links = rg_CHALLONGE_LINKS, linkMark = Object.keys(links).map(k => k + ((links[k] && links[k].fetchedAt) || '')).join('|');
+  const tests = window.NCBLAST_TESTS.list().join('|'), eventsMark = JSON.stringify(saved.events), shortMark = JSON.stringify(saved.short);
+  const events = React.useMemo(() => cd_eventList(rows), [rows, tests]);
+  const chosen = React.useMemo(() => { const on = new Set(saved.events || cd_season7(events)); return events.filter(e => on.has(e.name)); }, [events, eventsMark]);
+  const stats = React.useMemo(() => cd_seasonStats(rows, chosen.map(e => e.name), links), [rows, chosen, links, linkMark]);
+  const Z = React.useMemo(() => window.NCBLSeason.season(stats, {
+    rows, events: chosen, minEvents: CD_MIN_EVENTS, tools: SR_TOOLS,
+    short: n => (saved.short[n] || '').trim() || window.NCBLSeason.shortEvent(n),
+    place: (event, key) => cd_finish(event, key, links).place || null
+  }), [stats, shortMark]);
+  const list = React.useMemo(() => Z.pool.map(k => [k, stats.players.get(k)]).sort((a, b) => a[1].name.localeCompare(b[1].name)), [Z]);
+  function change(part) {
+    const next = { ...saved, events: saved.events || chosen.map(e => e.name), ...part };
+    setSaved(next);
+    try { localStorage.setItem(CD_STORE, JSON.stringify(next)); } catch (e) { /* the choice just isn't remembered */ }
+    window.dispatchEvent(new CustomEvent('sr-season', { detail: next }));   // the Cards tab shows the same season
+  }
+  function tick(name, on) { const now = chosen.map(e => e.name).filter(n => n !== name); change({ events: on ? now.concat(name) : now }); }
+  const head = <React.Fragment><h2>SEASON REPORT</h2><p className="sr-note">Six pages about one player's whole season. The season name and events are shared with the Cards tab.</p></React.Fragment>;
+  if (!rows.length) return <div className="sr-app">{head}<p className="sr-note">Waiting for the battle data. It loads by itself after you sign in.</p></div>;
+  const ready = Z.pool.includes(who);
+  return (
+    <div className="sr-app">
+      {head}
+      <div className="sr-row">
+        <label className="sr-field">Season name<input className="sr-input" value={saved.name} maxLength={16} onChange={e => change({ name: e.target.value })} /></label>
+        <label className="sr-field">Player<select className="sr-input" id="sr-player" value={ready ? who : ''} onChange={e => setWho(e.target.value)}>
+          <option value="">Choose a player…</option>
+          {list.map(([k, p]) => <option key={k} value={k}>{p.name} ({p.events.size} events)</option>)}
+        </select></label>
+      </div>
+      <details className="sr-events">
+        <summary>Season events: {chosen.length} chosen</summary>
+        <p className="sr-note">Tick the events that make up the season. You can type a shorter name to show on the pages. Your choices are saved on this device.</p>
+        {events.slice().reverse().map(e => {
+          const on = chosen.includes(e);
+          return (
+            <div className="sr-event" key={e.name}>
+              <label><input type="checkbox" checked={on} onChange={x => tick(e.name, x.target.checked)} /> {e.name} <span>{cd_date(e.first)}</span></label>
+              {on && <input className="sr-input" aria-label={'Shorter name for ' + e.name} placeholder={window.NCBLSeason.shortEvent(e.name)} value={saved.short[e.name] || ''} onChange={x => change({ short: { ...saved.short, [e.name]: x.target.value } })} />}
+            </div>
+          );
+        })}
+      </details>
+      <p className="sr-note">{chosen.length ? 'Reports are for the ' + Z.pool.length + ' players with ' + CD_MIN_EVENTS + ' or more of these events, because every comparison is made against that group.' : 'No events are chosen yet. Open "Season events" and tick them.'}</p>
+      {ready && <SrReport key={who} Z={Z} who={who} season={saved} links={links} />}
+    </div>
+  );
+}
+
+// Drawn the first time the tab is opened, so the other tabs do not wait for it.
+let sr_root = null;
+document.querySelector('.shell-tab[data-tool="season"]').addEventListener('click', () => {
+  if (sr_root) return;
+  const el = document.getElementById('sr-root');
+  if (!window.NCBLSeason) { el.textContent = 'The season report file did not load. Reload the page to try again.'; return; }
+  const css = document.createElement('style'); css.textContent = window.NCBLSeason.CSS; document.head.appendChild(css);
+  sr_root = ReactDOM.createRoot(el);
+  sr_root.render(<SrTab />);
 });
 </script>
 

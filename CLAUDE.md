@@ -22,6 +22,7 @@ Staff tools website for the NorCal Beyblade League (NCBL). Maintained by Leaf.
 - `index.html`: the whole app (one large file, React 18 + Babel in the browser).
 - `parts/`: Beyblade part pictures used by the Podium tab.
 - `cards/`: the approved player card design (`cards.js`, `cards.css`, lettering, artwork) used by the Cards tab. Do not restyle it, and never add player photos here. `card-art.js` makes blade backgrounds and photo outlines in the browser. New color sets need Leaf's approval.
+- `season/season-report.js`: counting and page design for the Season Report tab (the tab itself is in `index.html`). Records, win rates, "Top %" and badges come from the Cards tab's `cd_seasonStats`, so both always agree. After changing it, raise the `?v=` number where `index.html` loads it.
 - `design/player-report/`: spec and reference pages for the Player Report design.
 
 | Tab | Tool id | Prefix |
@@ -34,6 +35,7 @@ Staff tools website for the NorCal Beyblade League (NCBL). Maintained by Leaf.
 | Database | database | `db_`, `db-` |
 | Podium | podium | sealed inside its own function |
 | Cards | cards | `cd_`, `cd-` |
+| Season Report | season | `sr_`, `sr-` |
 
 Never reuse an ID or function name across tools.
 
