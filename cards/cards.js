@@ -71,12 +71,22 @@
   }
 
   /* The tilted paper label, top right. */
+  /* l.isBadge: the big text is a badge name in its medal color (l.color). l.line2 may be left out. */
   function label(l, t) {
-    return `<div style="position: absolute; right: 34px; top: 74px; width: 386px; height: 226px; background: ${t.labelBack}; transform: rotate(6.5deg); clip-path: polygon(0 4%, 99% 0, 100% 96%, 2% 100%)"></div>
+    /* A badge name longer than about 9 letters goes on two lines, split where the two halves are most even. */
+    let names = [l.big];
+    if (l.isBadge && l.big.length > 9 && l.big.includes(' ')) {
+      const w = l.big.split(' ');
+      names = w.slice(1).map((_, i) => [w.slice(0, i + 1).join(' '), w.slice(i + 1).join(' ')]).sort((x, y) => Math.max(x[0].length, x[1].length) - Math.max(y[0].length, y[1].length))[0];
+    }
+    const backH = (l.isBadge ? 126 + names.length * 62 : 226) - (l.line2 ? 0 : 60);
+    const big = l.isBadge ? names.map((n) => `<p data-fit="346" style="margin: 0; ${DISPLAY}; font-size: 64px; line-height: 62px; letter-spacing: -1px; white-space: nowrap; color: ${l.color}">${esc(n)}</p>`).join('')
+      : `<p data-fit="360" style="margin: 0; ${DISPLAY}; font-size: ${l.isPlace ? 140 : 110}px; line-height: ${l.isPlace ? 116 : 100}px; letter-spacing: -2px; white-space: nowrap">${esc(l.big)}</p>`;
+    return `<div style="position: absolute; right: 34px; top: 74px; width: 386px; height: ${backH}px; background: ${t.labelBack}; transform: rotate(6.5deg); clip-path: polygon(0 4%, 99% 0, 100% 96%, 2% 100%)"></div>
 <div style="position: absolute; right: 44px; top: 62px; width: 386px; box-sizing: border-box; background: ${PAPER}; color: ${t.labelInk}; padding: 14px 20px 18px; transform: rotate(4deg); clip-path: polygon(0.8% 0, 100% 2%, 98.6% 100%, 0 97%)">
-<p data-fit="360" style="margin: 0; ${DISPLAY}; font-size: ${l.isPlace ? 140 : 110}px; line-height: ${l.isPlace ? 116 : 100}px; letter-spacing: -2px; white-space: nowrap">${esc(l.big)}</p>
+${big}
 <p data-fit="346" style="margin: 4px 0 0; font-size: 44px; line-height: 46px; font-weight: 700; white-space: nowrap">${esc(l.line1)}</p>
-<p data-fit="346" style="margin: 0; font-size: 37px; line-height: 43px; font-weight: 700; color: ${t.labelAccent}; white-space: nowrap">${esc(l.line2)}</p></div>`;
+${l.line2 ? `<p data-fit="346" style="margin: 0; font-size: 37px; line-height: 43px; font-weight: 700; color: ${t.labelAccent}; white-space: nowrap">${esc(l.line2)}</p>` : ''}</div>`;
   }
 
   /* card.type: 'base' | 'winner' | 'nophoto'. See the samples in preview.html for every field. */
@@ -93,6 +103,8 @@
       p.push(rail(frontCurve, t.panel, PAPER), frontParts(partList(card)));
     }
     if (card.type === 'winner') p.push(`<div style="position: absolute; left: 46px; top: 60px; width: 164px; height: 82px; box-sizing: border-box; background: ${PAPER}; color: ${BLACK}; padding: 0 18px; display: flex; align-items: center; justify-content: flex-end; transform: rotate(-3deg); clip-path: polygon(0 3%, 99% 0, 100% 97%, 1.4% 100%)"><span style="font-size: 40px; font-weight: 700">/ ${esc(card.printRun)}</span></div>`);
+    /* Play style title (card.playstyle: { title, sub }): a paper tag top left, under the print-run tag on a winner card. */
+    if (card.playstyle) p.push(`<div style="position: absolute; left: 42px; top: ${card.type === 'winner' ? 160 : 58}px; box-sizing: border-box; background: ${PAPER}; color: ${BLACK}; padding: 10px 20px 12px; transform: rotate(-3deg); clip-path: polygon(0 3%, 99% 0, 100% 97%, 1.4% 100%)"><p style="margin: 0; ${DISPLAY}; font-size: 46px; line-height: 50px; white-space: nowrap">${esc(card.playstyle.title)}</p><p style="margin: 2px 0 0; font-size: 28px; line-height: 32px; font-weight: 700; white-space: nowrap">${esc(card.playstyle.sub)}</p></div>`);
     p.push(label(card.label, t));
     p.push(nameArt(card.name, { x: 46, y: 1226, skew: -4, width: 866, capHeight: 184, color: t.name, shadow: t.nameShadow, shadowOffset: t.shadowOffset }));
     p.push(`<p style="position: absolute; left: 50px; top: 1259px; margin: 0; font-size: 36px; line-height: 42px; font-weight: 700; color: ${t.footer}">NCBL ${esc(card.season)}</p>
@@ -162,7 +174,7 @@
       return `<div${best ? ` style="background: ${LOGO_GOLD}; margin: -14px -14px -12px; padding: 14px 14px 12px; clip-path: polygon(0 2%, 99% 0, 100% 97%, 1.5% 100%)"` : ''}>
 <p style="margin: 0; ${DISPLAY}; font-size: 63px; line-height: 64px; letter-spacing: -1.5px; color: ${c}">${esc(s.value)}</p>
 <p style="margin: 2px 0 0; font-size: 31px; line-height: 36px; font-weight: 600; white-space: nowrap">${esc(s.label)}</p>
-<p style="margin: 2px 0 0; font-size: 31px; line-height: 36px; font-weight: 700; color: ${c}">Top ${esc(s.topPercent)}%</p></div>`;
+${s.topPercent == null ? '' : `<p style="margin: 2px 0 0; font-size: 31px; line-height: 36px; font-weight: 700; color: ${c}">Top ${esc(s.topPercent)}%</p>`}</div>`;
     }).join('') + '</div>');
 
     /* Table: up to 4 events use the full row size. More events shrink the rows so it never reaches the combo strip. */
