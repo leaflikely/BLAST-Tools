@@ -1,0 +1,15 @@
+@font-face{font-family:'Card Gasoek';src:url('fonts/gasoek.woff2') format('woff2')}
+@font-face{font-family:'Card Plex';font-weight:500;src:url('fonts/plex-500.woff2') format('woff2')}
+@font-face{font-family:'Card Plex';font-weight:600;src:url('fonts/plex-600.woff2') format('woff2')}
+@font-face{font-family:'Card Plex';font-weight:700;src:url('fonts/plex-700.woff2') format('woff2')}
+.ncbl-log{border-collapse:separate;border-spacing:0;overflow:clip;table-layout:fixed}
+.ncbl-log th,.ncbl-log td{padding-left:0;padding-right:0;font-weight:500;white-space:nowrap}
+.ncbl-log thead th{padding-top:11px;padding-bottom:12px;font-size:29px;line-height:34px;font-weight:600;color:#4A5264;border-bottom:3px solid #000}
+.ncbl-log tbody th,.ncbl-log tbody td{border-bottom:2px solid #C3C8D8}
+.ncbl-log tbody tr:last-child th,.ncbl-log tbody tr:last-child td{border-bottom:3px solid #000}
+.ncbl-log th:first-child{padding-left:14px}
+.ncbl-log th:last-child,.ncbl-log td:last-child{padding-right:14px}
+/* Print version: wrap a card in <div class="ncbl-bleed">. Adds 1/8 in of artwork on every side for the printer to trim. */
+.ncbl-bleed{position:relative;width:1056px;height:1440px;overflow:hidden}
+.ncbl-bleed>.ncbl-card{position:absolute!important;left:48px;top:48px;overflow:visible!important;isolation:isolate}
+.ncbl-bleed>.ncbl-card::before{content:'';position:absolute;inset:-48px;background:inherit;z-index:-1}

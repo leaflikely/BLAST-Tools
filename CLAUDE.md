@@ -21,6 +21,7 @@ Staff tools website for the NorCal Beyblade League (NCBL). Maintained by Leaf.
 ## Layout
 - `index.html`: the whole app (one large file, React 18 + Babel in the browser).
 - `parts/`: Beyblade part pictures used by the Podium tab.
+- `cards/`: the approved player card design (`cards.js`, `cards.css`, lettering, artwork) used by the Cards tab. Do not restyle it, and never add player photos here.
 - `design/player-report/`: spec and reference pages for the Player Report design.
 
 | Tab | Tool id | Prefix |
@@ -32,6 +33,7 @@ Staff tools website for the NorCal Beyblade League (NCBL). Maintained by Leaf.
 | Timing Analysis | timingstats | `ta_` |
 | Database | database | `db_`, `db-` |
 | Podium | podium | sealed inside its own function |
+| Cards | cards | `cd_`, `cd-` |
 
 Never reuse an ID or function name across tools.
 
