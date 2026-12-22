@@ -99,7 +99,7 @@ ${l.line2 ? `<p data-fit="346" style="margin: 0; font-size: 37px; line-height: 4
       p.push(rail(frontCurve, t.panel, PAPER));
     } else {
       if (a.bladeBack) p.push(img(a.bladeBack, '', -52, -20, 1080, 7));
-      p.push(img(a.bladeDots, '', -72, -52, 1080), img(a.photo, card.name, -20, 80, 850));
+      p.push(img(a.bladeDots, '', -72, -52, 1080), img(a.photo, card.name, ...(a.photoBox || [-20, 80, 850])));   /* photoBox: [x, y, width] of a photo made by card-art.js */
       p.push(rail(frontCurve, t.panel, PAPER), frontParts(partList(card)));
     }
     if (card.type === 'winner') p.push(`<div style="position: absolute; left: 46px; top: 60px; width: 164px; height: 82px; box-sizing: border-box; background: ${PAPER}; color: ${BLACK}; padding: 0 18px; display: flex; align-items: center; justify-content: flex-end; transform: rotate(-3deg); clip-path: polygon(0 3%, 99% 0, 100% 97%, 1.4% 100%)"><span style="font-size: 40px; font-weight: 700">/ ${esc(card.printRun)}</span></div>`);

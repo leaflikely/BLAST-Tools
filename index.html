@@ -17,8 +17,8 @@
   <script src="https://unpkg.com/html2canvas@1.4.1/dist/html2canvas.min.js" crossorigin="anonymous"></script>
   <!-- Player card design (Cards tab). cards/cards.js and cards/cards.css are the approved design: do not restyle them. -->
   <link rel="stylesheet" href="cards/cards.css?v=1">
-  <script src="cards/cards.js?v=6"></script>
-  <script src="cards/card-art.js?v=1"></script>
+  <script src="cards/cards.js?v=7"></script>
+  <script src="cards/card-art.js?v=2"></script>
   <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
   <script src="season/season-report.js?v=2"></script>
   <style>
@@ -2818,7 +2818,11 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-cards .cd-list{display:flex;flex-wrap:wrap;gap:28px;margin-top:22px}
   #tool-cards .cd-item{width:calc(960px * var(--cd-scale));--cd-scale:.4}
   #tool-cards .cd-name{font-weight:700;font-size:15px;margin-bottom:8px}
-  #tool-cards .cd-view{width:calc(960px * var(--cd-scale));height:calc(1344px * var(--cd-scale));overflow:hidden;border-radius:calc(46px * var(--cd-scale))}
+  #tool-cards .cd-view{position:relative;width:calc(960px * var(--cd-scale));height:calc(1344px * var(--cd-scale));overflow:hidden;border-radius:calc(46px * var(--cd-scale))}
+  #tool-cards .cd-drag{position:absolute;inset:0;cursor:grab;touch-action:none}
+  #tool-cards .cd-drag:active{cursor:grabbing}
+  #tool-cards .cd-zoom{align-items:center}
+  #tool-cards .cd-zoom input{flex:1;max-width:260px}
   #tool-cards .cd-scale{width:960px;height:1344px;transform:scale(var(--cd-scale));transform-origin:0 0}
   #tool-cards .cd-scale .ncbl-card{-webkit-font-smoothing:auto}
   /* The site makes every box "border-box" (padding counted inside the width). The card design expects the
@@ -2841,9 +2845,6 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-cards .cd-event label{display:flex;align-items:center;gap:8px;flex:1;cursor:pointer}
   #tool-cards .cd-event span{color:var(--muted);font-size:13px}
   #tool-cards .cd-missing{border:1px solid var(--border);background:var(--surface);border-radius:12px;padding:16px;font-size:14px;line-height:1.5}
-  #tool-cards .cd-slide{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-top:8px}
-  #tool-cards .cd-slide input{flex:1}
-  #tool-cards .cd-slide b{width:84px;font-weight:600}
   #tool-cards .cd-missing ul{margin:8px 0 0 18px}
   #tool-cards .cd-bg{margin-top:14px;max-width:320px}
   #tool-cards .cd-parts{display:flex;flex-direction:column;gap:18px;margin-top:14px;max-width:960px}
@@ -18021,7 +18022,7 @@ function CdCard({ sample, fontsReady }) {
   const box = React.useRef(null);
   const html = React.useMemo(() => {
     if (sample.side === 'back') return window.NCBLCards.renderBack(sample.card);
-    const card = sample.needsPhoto ? { ...sample.card, art: { ...sample.card.art, photo: made.url || CD_BLANK } } : sample.card;
+    const card = sample.needsPhoto ? { ...sample.card, art: { ...sample.card.art, photo: made.url || CD_BLANK, ...(made.url && !made.fixed ? { photoBox: CD_PHOTO_BOX } : {}) } } : sample.card;
     return window.NCBLCards.renderFront(card);
   }, [sample, made.url]);
   React.useLayoutEffect(() => { if (fontsReady) window.NCBLCards.fitCard(box.current); }, [html, fontsReady]);
@@ -18044,7 +18045,7 @@ function CdCard({ sample, fontsReady }) {
   return (
     <div className="cd-item" data-cd-card={sample.id}>
       <div className="cd-name">{sample.title}</div>
-      <div className="cd-view"><div className="cd-scale" ref={box} dangerouslySetInnerHTML={{ __html: html }} /></div>
+      <div className="cd-view"><div className="cd-scale" ref={box} dangerouslySetInnerHTML={{ __html: html }} />{photo && !photo.info.edged && made.url && <CdDrag box={box} photo={made.url} frame={frame} onChange={setFrame} />}</div>
       <div className="cd-row">
         {sample.needsPhoto && <CdPick person label={photo ? 'Change photo' : 'Choose photo'} onPick={(got, problem) => { setMsg({ text: problem, bad: !!problem }); if (got) { setPhoto(got); setFrame(CD_FRAME); } }} />}
         <button className="cd-btn" type="button" disabled={busy || waiting || !fontsReady} onClick={download}>Download print file</button>
@@ -18477,13 +18478,40 @@ function useCdPhoto(photo, edge, frame) {
   return done.photo === photo ? { url: done.url, note: '' } : { url: '', note: 'Adding the paper edge…' };
 }
 const CD_FRAME = { zoom: 1, x: 0, y: 0 };
+const CD_PHOTO_BOX = [-52, -48, 1062.5];   // where card-art.js photos sit on the front: x, y, width (card pixels)
+// Photo framing, the same way as the Podium tab: drag the photo on the card to move it, and use the slider or the mouse wheel
+// to zoom. While dragging, the photo just slides on screen; the paper edge is redrawn when you let go.
 function CdFrame({ frame, onChange }) {
-  const row = (k, label, min, max, step) => <label className="cd-slide"><b>{label}</b><input type="range" min={min} max={max} step={step} value={frame[k]} onChange={e => onChange({ ...frame, [k]: Number(e.target.value) })} /></label>;
-  return <div>{row('zoom', 'Size', 0.6, 2, 0.02)}{row('x', 'Left / right', -300, 300, 5)}{row('y', 'Up / down', -200, 300, 5)}</div>;
+  return (
+    <div>
+      <div className="cd-row cd-zoom"><span>−</span><input type="range" aria-label="Photo size" min="0.6" max="3" step="0.01" value={frame.zoom} onChange={e => onChange({ ...frame, zoom: Number(e.target.value) })} /><span>+</span>
+        <button type="button" className="cd-btn" onClick={() => onChange(CD_FRAME)}>Reset</button></div>
+      <div className="cd-msg">Drag the photo on the card to move it. Use the slider or mouse wheel to zoom.</div>
+    </div>
+  );
+}
+// The see-through layer over a card front that turns drags and the mouse wheel into frame changes.
+function CdDrag({ box, photo, frame, onChange }) {
+  const st = React.useRef({ drag: null, zoom: 1, timer: 0 });
+  const pic = () => box.current && [...box.current.querySelectorAll('img')].find(i => i.getAttribute('src') === photo);
+  const scale = () => box.current.getBoundingClientRect().width / 960;
+  const show = (dx, dy, z) => { const i = pic(); if (i) { i.style.transformOrigin = '457px 148px'; i.style.transform = 'translate(' + dx + 'px, ' + dy + 'px) scale(' + z + ')'; } };
+  React.useEffect(() => () => clearTimeout(st.current.timer), []);
+  return <div className="cd-drag" title="Drag to move the photo. Mouse wheel to zoom."
+    onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId); st.current.drag = { x: e.clientX, y: e.clientY, dx: 0, dy: 0 }; }}
+    onPointerMove={e => { const d = st.current.drag; if (!d) return; d.dx = (e.clientX - d.x) / scale(); d.dy = (e.clientY - d.y) / scale(); show(d.dx, d.dy, 1); }}
+    onPointerUp={() => { const d = st.current.drag; st.current.drag = null; if (d && (d.dx || d.dy)) onChange({ ...frame, x: Math.round(frame.x + d.dx), y: Math.round(frame.y + d.dy) }); }}
+    onPointerCancel={() => { st.current.drag = null; show(0, 0, 1); }}
+    onWheel={e => {
+      const s = st.current; s.zoom *= Math.exp(-e.deltaY * 0.0015);
+      const z = Math.min(3, Math.max(0.6, frame.zoom * s.zoom)) / frame.zoom;
+      show(0, 0, z); clearTimeout(s.timer);
+      s.timer = setTimeout(() => { s.zoom = 1; onChange({ ...frame, zoom: Math.round(frame.zoom * z * 100) / 100 }); }, 350);
+    }} />;
 }
 
 // One real card, or the list of what is missing.
-function CdFace({ id, title, html, missing, waiting, fontsReady, children }) {
+function CdFace({ id, title, html, missing, waiting, fontsReady, children, drag }) {
   const box = React.useRef(null);
   const [wide, setWide] = React.useState([]);
   React.useLayoutEffect(() => {
@@ -18502,7 +18530,7 @@ function CdFace({ id, title, html, missing, waiting, fontsReady, children }) {
       {missing.length > 0
         ? <div className="cd-missing"><strong>This card can't be made yet.</strong><ul>{missing.map((m, i) => <li key={i}>{m}</li>)}</ul></div>
         : waiting ? <div className="cd-missing">Loading pictures…</div>
-        : <div className="cd-view"><div className="cd-scale" ref={box} dangerouslySetInnerHTML={{ __html: html }} /></div>}
+        : <div className="cd-view"><div className="cd-scale" ref={box} dangerouslySetInnerHTML={{ __html: html }} />{drag && <CdDrag box={box} {...drag} />}</div>}
       {missing.length === 0 && children}
       {missing.length === 0 && wide.length > 0 && <div className="cd-msg cd-bad">Too long for the card: {wide.join(', ')}. Give it a shorter name in the event list above.</div>}
     </div>
@@ -18606,7 +18634,7 @@ function CdPlayerCards({ player, season, events, links, fontsReady }) {
   const waiting = !pics;
   const draw = (list, fn) => (list.length || waiting ? '' : fn());
   const front = draw(d.missing.front, () => window.NCBLCards.renderFront({ ...d.base, type: photo ? 'base' : 'nophoto', theme: d.theme, label: d.label,
-    art: { ...d.base.art, photo: white.url || CD_BLANK, avatar: avatar ? avatar.url : '', bladeDots: pics.art.dots, bladeBack: pics.art.back } }));
+    art: { ...d.base.art, photo: white.url || CD_BLANK, ...(white.fixed ? {} : { photoBox: CD_PHOTO_BOX }), avatar: avatar ? avatar.url : '', bladeDots: pics.art.dots, bladeBack: pics.art.back } }));
   const back = draw(d.missing.back, () => window.NCBLCards.renderBack(d.base));
   const choose = <CdPick person label={photo ? 'Change photo' : 'Choose cut-out photo'} onPick={pickPhoto} />;
   const choosePart = (name, key) => { const next = { ...picks, [cd_low(name)]: key }; setPicks(next); cd_savePicks(who, next); };
@@ -18618,7 +18646,8 @@ function CdPlayerCards({ player, season, events, links, fontsReady }) {
       {d.base.events.length > 8 && <p className="cd-msg">This player has {d.base.events.length} events, so the table on the back will print very small.</p>}
       {msg && <p className="cd-msg cd-bad" role="alert">{msg}</p>}
       <div className="cd-list">
-        <CdFace id="front" title="Front" html={front} missing={d.missing.front} waiting={waiting} fontsReady={fontsReady}>
+        <CdFace id="front" title="Front" html={front} missing={d.missing.front} waiting={waiting} fontsReady={fontsReady}
+          drag={photo && !photo.info.edged && white.url ? { photo: white.url, frame, onChange: setFrame } : null}>
           <div className="cd-row">{choose}{!photo && <CdPick label={avatar ? 'Change Discord picture' : 'Choose Discord picture'} onPick={(got, problem) => { setMsg(problem); if (got) setAvatar(got); }} />}</div>
           {photo && !photo.info.edged && <CdFrame frame={frame} onChange={setFrame} />}
           <div className="cd-msg">{photo ? white.note : avatar ? '' : 'Needs a cut-out photo (see-through background) or a Discord picture. The paper edge is added for you.'}</div>
@@ -18628,7 +18657,8 @@ function CdPlayerCards({ player, season, events, links, fontsReady }) {
           <CdFace key={w.event} id="winner" title={'Winner front: ' + w.event} missing={d.missing.winner} waiting={waiting} fontsReady={fontsReady}
             html={draw(d.missing.winner, () => window.NCBLCards.renderFront({ ...d.base, type: 'winner', theme: 'winner', printRun: w.of,
               label: { isPlace: true, big: '1st', line1: w.title, line2: 'of ' + w.of + ' players, ' + w.date },
-              art: { ...d.base.art, photo: gold.url || CD_BLANK, bladeDots: pics.art.gold } }))}>
+              art: { ...d.base.art, photo: gold.url || CD_BLANK, ...(gold.fixed ? {} : { photoBox: CD_PHOTO_BOX }), bladeDots: pics.art.gold } }))}
+            drag={photo && !photo.info.edged && gold.url ? { photo: gold.url, frame, onChange: setFrame } : null}>
             <div className="cd-row">{choose}</div>
             {photo && !photo.info.edged && <CdFrame frame={frame} onChange={setFrame} />}
             <div className="cd-msg">{photo ? gold.note : 'Needs a cut-out photo (see-through background). The gold paper edge is added for you.'}</div>

@@ -82,7 +82,9 @@
   }
 
   /* ---------- player photo ---------- */
-  const OUT_W = 1360, OUT_H = 1500, EDGE = 24.5, MARGIN = 70;   // the card shows this 850 wide
+  // The card shows this 1062.5 wide at x -52, y -48: wide enough to run behind the part pictures to the card's right edge and
+  // over the top edge (it used to stop at x 830, which cut the photo off on the right). 0.625 card pixels per photo pixel.
+  const OUT_W = 1700, OUT_H = 1705, EDGE = 24.5, MARGIN = 70;
 
   function readPhoto(img) {
     const [iw, ih] = size(img), k = Math.min(1, 900 / Math.max(iw, ih)), w = Math.max(1, Math.round(iw * k)), h = Math.max(1, Math.round(ih * k));
@@ -173,9 +175,9 @@
   /* frame: { zoom: 1, x: 0, y: 0 }. x and y move the player, in card pixels. */
   function photo(img, info, edgeColor, frame) {
     const b = info.box, w = OUT_W + 2 * MARGIN, h = OUT_H + 2 * MARGIN;
-    const top = 32, low = OUT_H - 20;                                   // where the head starts, and how far down the picture must reach
+    const top = 237, low = OUT_H - 20;                                  // where the head starts, and how far down the picture must reach
     let s = Math.max(960 / b.body, (low - top) / (b.y1 - b.y0)) * (frame.zoom || 1);
-    const cx = OUT_W / 2 + (frame.x || 0) * 1.6;
+    const cx = 731 + (frame.x || 0) * 1.6;                              // the player's middle, at card x 405
     const y = Math.max(top + (frame.y || 0) * 1.6, low - (b.y1 - b.y0) * s);   // never leave a gap above the toothed rail
     const c = canvas(w, h), g = c.getContext('2d', { willReadFrequently: true });
     g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
