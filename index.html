@@ -18805,11 +18805,48 @@ async function sr_print(html, title) {
   try { f.contentWindow.focus(); f.contentWindow.print(); } finally { setTimeout(() => { document.title = name; }, 1000); }
 }
 
+// A picture shrunk to twice its size on the page and written into the page itself, because the
+// part pictures only exist on this device and a link has to work on any other.
+function sr_embed(img) {
+  if (!img.naturalWidth) return '';
+  const k = Math.min(1, 2 * Math.max(img.offsetWidth / img.naturalWidth, img.offsetHeight / img.naturalHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png');
+}
+
+// The report as one web page that needs nothing else from the site. Uses the pages as drawn on screen.
+async function sr_standalone(box, title) {
+  await document.fonts.ready;
+  const from = [...box.querySelectorAll('img')];
+  await Promise.all(from.map(i => i.decode().catch(() => {})));
+  window.NCBLSeason.fit(box);
+  const copy = box.cloneNode(true);
+  copy.querySelectorAll('img').forEach((img, i) => { if (/^blob:/.test(img.src)) img.src = sr_embed(from[i]); });
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=856"><title>' + title.replace(/[&<>]/g, '') + '</title><link rel="stylesheet" href="' + SR_FONTS + '"><style>@page{size:816px 1056px;margin:0}*{box-sizing:border-box;margin:0;padding:0;-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}body{background:#0e1a17}.sr-pages{display:flex;flex-direction:column;align-items:center;gap:20px;padding:20px}.sr-page{flex:none}@media print{body{background:none}.sr-pages{display:block;padding:0}.sr-page{break-after:page;break-inside:avoid}.sr-page:last-child{break-after:auto}}' + window.NCBLSeason.CSS + '</style></head><body><div class="sr-pages">' + copy.innerHTML + '</div></body></html>';
+}
+
+// Saves the page the same way Player Report links are saved, and gives back its web address.
+async function sr_upload(html, player, season) {
+  let res;
+  try {
+    res = await fetch('https://ncblast-data.danny61734.workers.dev/report-link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: rg_buildFileStem(player, season) + '-SeasonReport.html', html, slug: rg_buildLinkSlug(player, season || 'Season') })
+    });
+  } catch (e) { throw new Error('Could not reach the data server. Check your connection and try again.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) throw new Error('Could not create the link: ' + (data.error || 'server error ' + res.status));
+  return data.url;
+}
+
 function SrReport({ Z, who, season, links }) {
   const N = window.NCBLSeason;
   const R = React.useMemo(() => N.report(Z, who), [Z, who]);
   const [pics, setPics] = React.useState(null);
   const [busy, setBusy] = React.useState(false);
+  const [linking, setLinking] = React.useState(false);
   const [msg, setMsg] = React.useState('');
   const box = React.useRef(null);
   React.useEffect(() => {
@@ -18836,10 +18873,21 @@ function SrReport({ Z, who, season, links }) {
     catch (err) { console.error('Season report print failed:', err); setMsg('The print window could not open. Reload the page and try again.'); }
     setBusy(false);
   }
+  async function share() {
+    setLinking(true); setMsg('');
+    try {
+      const name = season.name.trim();
+      const page = await sr_standalone(box.current, [R.p.name, name, 'Season Report'].filter(Boolean).join(' - '));
+      const url = await sr_upload(page, R.p.name, name);
+      document.body.appendChild(document.getElementById('rg-link-overlay'));   // it starts inside the Player Report tab, which is hidden from here
+      rg_showLinkOverlay([{ player: R.p.name, url }]);
+    } catch (err) { console.error('Season report link failed:', err); setMsg(err.message); }
+    setLinking(false);
+  }
   const unlinked = R.mine.filter(e => cd_finish(e.name, who, links).missing);
   return (
     <div>
-      <div className="sr-row"><button className="sr-btn" type="button" disabled={!pics || busy} onClick={save}>{pics ? 'Print / Save PDF' : 'Loading part pictures…'}</button></div>
+      <div className="sr-row"><button className="sr-btn" type="button" disabled={!pics || busy} onClick={save}>{pics ? 'Print / Save PDF' : 'Loading part pictures…'}</button>{pics && <button className="sr-btn" type="button" disabled={linking} onClick={share}>{linking ? 'Uploading…' : '🔗 Get Link'}</button>}</div>
       <p className="sr-note">In the print window, choose "Save as PDF" and keep "Background graphics" on.</p>
       {msg && <p className="sr-note sr-bad" role="alert">{msg}</p>}
       {pics && pics.missing.length > 0 && <p className="sr-note">No picture found for {pics.missing.join(', ')}. You can add one under Part pictures in the Cards tab.</p>}
