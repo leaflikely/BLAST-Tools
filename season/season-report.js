@@ -43,7 +43,7 @@
   function facts(list) {
     const players = new Map(), matches = new Map();
     const player = (k) => {
-      if (!players.has(k)) players.set(k, { key: k, wins: 0, fin: {}, matches: [], used: new Map(), faced: new Map(), opp: new Map(), run: [], bestRun: [], sRun: [], bestSRun: [], mRun: [], bestMRun: [], trailed: 0, comebacks: 0, wireW: 0, wireL: 0 });
+      if (!players.has(k)) players.set(k, { key: k, wins: 0, fin: {}, matches: [], used: new Map(), faced: new Map(), opp: new Map(), log: [], run: [], bestRun: [], sRun: [], bestSRun: [], mRun: [], bestMRun: [], trailed: 0, comebacks: 0, wireW: 0, wireL: 0 });
       return players.get(k);
     };
     list.forEach((b) => {
@@ -56,6 +56,7 @@
       const known = m.side[w] && m.side[l];
       b.who.forEach((k, i) => {
         const p = player(k), o = b.who[1 - i], won = i === b.win, mine = b.combo[i], theirs = b.combo[1 - i], pts = won ? b.pts : -b.pts;
+        p.log.push({ event: b.event, ts: b.ts, won, fin: b.fin, mine, theirs });
         if (won) {
           p.wins++; p.fin[b.fin] = (p.fin[b.fin] || 0) + 1;
           p.run.push({ event: b.event, fin: b.fin, ts: b.ts }); if (p.run.length > p.bestRun.length) p.bestRun = p.run.slice();
@@ -152,10 +153,23 @@
   const A_FIN = { 'Xtreme Finish': 'an Xtreme Finish', 'Over Finish': 'an Over Finish', 'Burst Finish': 'a Burst Finish', 'Spin Finish': 'a Spin Finish', 'Own Finish': 'an Own Finish' };
   const ending = (fin) => (A_FIN[fin] ? ', ending on ' + A_FIN[fin] : '');
   const wonMatch = (m) => (m.res === 'W' ? ' You won the match ' + m.W + '–' + m.L + '.' : '');
-  const KINDS = ['comeback', 'matchrun', 'setrun', 'battlerun', 'bigwin', 'marathon', 'xtremes', 'bestday'];
-  const RUNS = ['matchrun', 'setrun', 'battlerun'], MAX_RUNS = 2;   // win streaks overlap, so a page shows at most two of the three
+  // Every type of highlight: its category, and what the percentage beside it means ("3% of players made a comeback this big").
+  const KINDS = {
+    matchrun: ['Streaks', 'won this many matches in a row'], setrun: ['Streaks', 'won this many sets in a row'], battlerun: ['Streaks', 'won this many battles in a row'],
+    comeback: ['Sets and matches', 'made a comeback this big'], marathon: ['Sets and matches', 'won a set this long'], bigwin: ['Sets and matches', 'won a match by this much'], quick: ['Sets and matches', 'won a match this quickly'],
+    xtremes: ['Finishes', 'hit this many Xtremes in a match'], xtremeday: ['Finishes', 'hit this many Xtremes in an event'], overday: ['Finishes', 'hit this many Overs in an event'], burstday: ['Finishes', 'hit this many Bursts in an event'], spinday: ['Finishes', 'hit this many Spins in an event'],
+    freeday: ['Finishes', 'won this many by Own Finish in an event'], xtremerun: ['Finishes', 'won with this many Xtremes in a row'], overrun: ['Finishes', 'won with this many Overs in a row'], spinrun: ['Finishes', 'won with this many Spins in a row'],
+    mirror: ['Combos', 'won this many blade mirrors in a row'], comborun: ['Combos', 'won this many in a row with one combo'], unbeaten: ['Combos', 'went this far unbeaten with a combo'], variety: ['Combos', 'won with this many combos in an event'],
+    bestday: ['Events', 'had a day this good'], start: ['Events', 'started an event this well'], leap: ['Events', 'improved this much between events'], comebackday: ['Events', 'made this many comebacks in an event'],
+    wireday: ['Events', 'won this many 4–3 sets in an event'], shutday: ['Events', 'won this many 4–0 sets in an event'], sweepday: ['Events', 'won this many matches 2–0 in an event'],
+  };
+  const KIND_ORDER = Object.keys(KINDS), MAX_SAME = 2;   // a page shows at most two highlights from one category
+  // Finish types counted per event and in a row: [name, plural, least in one event, least in a row (0 = not used), types].
+  const FINISHES = [['Xtreme Finish', 'Xtremes', 6, 3, 'xtremeday', 'xtremerun'], ['Over Finish', 'Overs', 10, 3, 'overday', 'overrun'], ['Burst Finish', 'Bursts', 3, 0, 'burstday', ''], ['Spin Finish', 'Spins', 24, 5, 'spinday', 'spinrun']];
+  // The longest stretch of a list where every item passes.
+  const longest = (list, ok) => { let best = [], now = []; list.forEach((x) => { if (ok(x)) { now.push(x); if (now.length > best.length) best = now.slice(); } else now = []; }); return best; };
 
-  // Every moment a player had, each with a size (bigger = rarer). S = { short, name, winRate, regular, place }.
+  // Every moment a player had, each with a size (bigger = rarer). S = { short, name, winRate, regular, place, blade(combo) }.
   // A moment must not depend on who the opponent was (no upsets or paybacks): Leaf does not count those as rare.
   function moments(p, S) {
     const out = [], add = (kind, size, x) => out.push({ kind, size, ...x });
@@ -171,6 +185,8 @@
       if (m.xtremes >= 2) add('xtremes', m.xtremes, { ...base, title: m.xtremes + ' Xtremes In One Match',
         text: 'Against ' + opp + ' at ' + at + '.' + (m.xtremes === m.wins ? ' Every battle you won was an Xtreme.' : '') + wonMatch(m) });
       if (m.res === 'W') {
+        if (m.L === 0 && m.sets.length > 1 && m.n <= 5) add('quick', 10 - m.n, { ...base, title: 'Won A Match In ' + m.n + ' Battles',
+          text: m.W + '–0 over ' + opp + ' at ' + at + '.' + (m.xtremes ? ' ' + Word(m.xtremes) + ' of your wins ' + (m.xtremes === 1 ? 'was an Xtreme.' : 'were Xtremes.') : '') });
         if (m.margin >= 5) {
           const scores = m.sets.map((s) => s.my + '–' + s.their), same = m.sets.length > 1 && scores.every((s) => s === scores[0]);
           const shut = m.sets.every((s) => s.their === 0);
@@ -192,22 +208,54 @@
       add('matchrun', n, { ts: run[0].ts, title: n + ' Match Wins In A Row',
         text: span(run) + some(clean, n, 'a 2–0 win', '2–0 wins') + ' ' + S.name(best) + ' was the toughest opponent you got past.' });
     }
+    const finished = (event) => { const place = S.place(event, p.key); return place === 1 ? ' You won the event.' : place === 2 || place === 3 ? ' You finished ' + (place === 2 ? '2nd' : '3rd') + '.' : place && place <= 8 ? ' You made the Top 8.' : ''; };
     const days = new Map();
-    p.matches.forEach((m) => { if (!days.has(m.event)) days.set(m.event, { event: m.event, ts: m.ts, w: 0, n: 0, W: 0, L: 0 }); const d = days.get(m.event); d.w += m.wins; d.n += m.n; if (m.res) d[m.res]++; });
-    [...days.values()].filter((d) => d.n >= MIN_DAY).sort((a, b) => b.w / b.n - a.w / a.n || a.ts - b.ts).slice(0, 1).forEach((d) => {
-      const place = S.place(d.event, p.key), rec = S.record(d.event, p.key) || d;
-      add('bestday', d.w / d.n, { event: d.event, ts: d.ts, title: 'Your Best Day', text: S.short(d.event) + ', where you won ' + d.w + ' of ' + d.n + ' battles.'
-        + (place === 1 ? ' You won the event.' : place === 2 || place === 3 ? ' You finished ' + (place === 2 ? '2nd' : '3rd') + '.' : place && place <= 8 ? ' You made the Top 8.' : '') + (rec.W > rec.L ? ' Your match record was ' + rec.W + '–' + rec.L + '.' : '') });
+    p.matches.forEach((m) => { if (!days.has(m.event)) days.set(m.event, { event: m.event, ts: m.ts, w: 0, n: 0, W: 0, L: 0, matches: [], log: [] }); const d = days.get(m.event); d.w += m.wins; d.n += m.n; d.matches.push(m); if (m.res) d[m.res]++; });
+    p.log.forEach((b) => { if (days.has(b.event)) days.get(b.event).log.push(b); });
+    const long = [...days.values()].filter((d) => d.n >= MIN_DAY), record = (d) => { const rec = S.record(d.event, p.key) || d; return rec.W > rec.L ? ' Your match record was ' + rec.W + '–' + rec.L + '.' : ''; };
+    long.slice().sort((a, b) => b.w / b.n - a.w / a.n || a.ts - b.ts).slice(0, 1).forEach((d) => {
+      add('bestday', d.w / d.n, { event: d.event, ts: d.ts, title: 'Your Best Day', text: S.short(d.event) + ', where you won ' + d.w + ' of ' + d.n + ' battles.' + finished(d.event) + record(d) });
     });
+    long.slice(1).forEach((d, i) => {
+      const was = Math.round(long[i].w / long[i].n * 100), now = Math.round(d.w / d.n * 100);
+      if (now - was >= 12) add('leap', now - was, { event: d.event, ts: d.ts, title: 'Battle Win % Up ' + (now - was) + ' Points', text: 'From ' + was + '% at ' + S.short(long[i].event) + ' to ' + now + '% at ' + S.short(d.event) + '.' });
+    });
+    days.forEach((d) => {
+      const at = S.short(d.event), base = { event: d.event, ts: d.ts }, won = d.log.filter((b) => b.won), done = d.matches.flatMap((m) => m.sets), got = done.filter((s) => s.won);
+      const day = (kind, n, least, title, text) => { if (n >= least) add(kind, n, { ...base, title, text }); };
+      FINISHES.forEach(([fin, many_, least, , kind]) => { const n = won.filter((b) => b.fin === fin).length; day(kind, n, least, n + ' ' + many_ + ' In One Event', 'At ' + at + ', out of ' + won.length + ' battle wins.'); });
+      const free = won.filter((b) => b.fin === 'Own Finish').length;
+      day('freeday', free, 3, free + ' Free Wins In One Event', 'At ' + at + ', opponents beat themselves with ' + word(free) + ' Own Finishes.');
+      const back = got.filter((s) => s.behind >= 2).length, wire = got.filter((s) => s.their === 3).length, shut = got.filter((s) => s.their === 0).length, sweep = d.matches.filter((m) => m.W === 2 && m.L === 0).length;
+      day('comebackday', back, 3, back + ' Comebacks In One Event', 'At ' + at + ', you won ' + word(back) + ' sets after trailing by 2 or more points.');
+      day('wireday', wire, 4, wire + ' Sets Won 4–3 In One Event', 'At ' + at + ', where ' + word(done.filter((s) => s.my + s.their === 7).length) + ' of your sets went to 4–3.');
+      day('shutday', shut, 5, shut + ' Sets Won 4–0 In One Event', 'At ' + at + ', out of ' + done.length + ' sets you played.' + finished(d.event));
+      day('sweepday', sweep, 3, sweep + ' Matches Won 2–0 In One Event', 'At ' + at + '.' + finished(d.event) + record(d));
+      const start = d.matches.findIndex((m) => m.res !== 'W'), first = start < 0 ? d.matches.length : start;
+      day('start', first, 3, first === d.matches.length ? 'Won All ' + first + ' Of Your Matches' : 'Won Your First ' + first + ' Matches', 'At ' + at + '.' + finished(d.event));
+      const each = new Map();
+      d.log.forEach((b) => { if (!b.mine) return; if (!each.has(b.mine)) each.set(b.mine, { w: 0, n: 0 }); const c = each.get(b.mine); c.n++; if (b.won) c.w++; });
+      const used = [...each.values()].filter((c) => c.w).length;
+      day('variety', used, 6, 'Won With ' + used + ' Combos In One Event', 'At ' + at + (used === each.size ? '. Every combo you used won a battle.' : ', out of ' + each.size + ' you used.'));
+      each.forEach((c, name) => { if (c.w === c.n) day('unbeaten', c.n, 3, c.n + '–0 With One Combo', name + ' never lost a battle at ' + at + '.'); });
+    });
+    FINISHES.forEach(([fin, many_, , least, , kind]) => { if (!least) return; const r = longest(p.log, (b) => b.won && b.fin === fin); if (r.length >= least) add(kind, r.length, { ts: r[0].ts, title: r.length + ' ' + many_ + ' In A Row', text: 'You won ' + word(r.length) + ' battles in a row, all by ' + fin + '. ' + span(r) }); });
+    const mirrors = longest(p.log.filter((b) => b.mine && b.theirs && S.blade(b.mine) === S.blade(b.theirs)), (b) => b.won);
+    if (mirrors.length >= 4) {
+      const n = new Map(); mirrors.forEach((b) => n.set(S.blade(b.mine), (n.get(S.blade(b.mine)) || 0) + 1));
+      const [name, c] = [...n.entries()].sort((a, b) => b[1] - a[1])[0];
+      add('mirror', mirrors.length, { ts: mirrors[0].ts, title: mirrors.length + ' Blade Mirror Wins In A Row', text: 'Same blade on both sides. ' + span(mirrors) + (c === mirrors.length ? ' Every one was ' : ' ' + Word(c) + ' of the ' + word(mirrors.length) + (c === 1 ? ' was ' : ' were ')) + name + ' against ' + name + '.' });
+    }
+    p.used.forEach((_, name) => { const r = longest(p.log.filter((b) => b.mine === name), (b) => b.won); if (r.length >= 8) add('comborun', r.length, { ts: r[0].ts, title: r.length + ' Straight Wins With One Combo', text: name + ' won ' + word(r.length) + ' battles in a row. ' + span(r) }); });
     return out;
   }
 
-  // Rarest first; one of each kind, at most two win streaks, never the same match or opponent twice, and at most two from one event.
+  // Rarest first; one of each kind, at most two from one category, never the same match or opponent twice, and at most two from one event.
   function pickMoments(all) {
     const kept = [], count = {};
-    all.slice().sort((a, b) => a.share - b.share || b.size - a.size || KINDS.indexOf(a.kind) - KINDS.indexOf(b.kind) || a.ts - b.ts).forEach((x) => {
+    all.slice().sort((a, b) => a.share - b.share || b.size - a.size || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.ts - b.ts).forEach((x) => {
       if (kept.length === 5 || kept.some((k) => k.kind === x.kind || (x.match && k.match === x.match) || (x.opp && k.opp === x.opp)) || (x.event && count[x.event] >= 2)
-        || (RUNS.includes(x.kind) && kept.filter((k) => RUNS.includes(k.kind)).length >= MAX_RUNS)) return;
+        || kept.filter((k) => KINDS[k.kind][0] === KINDS[x.kind][0]).length >= MAX_SAME) return;
       kept.push(x);
       if (x.event) count[x.event] = (count[x.event] || 0) + 1;
     });
@@ -221,7 +269,7 @@
     const regular = (k) => !!pl.get(k) && pl.get(k).events.size >= opts.minEvents;
     const pool = [...pl.keys()].filter((k) => regular(k) && F.has(k));
     const rate = (k) => (pl.get(k) && pl.get(k).values.battles) || 0;
-    const S = { short: opts.short, name: (k) => (pl.get(k) ? pl.get(k).name : k), winRate: rate, regular, place: opts.place,
+    const S = { short: opts.short, name: (k) => (pl.get(k) ? pl.get(k).name : k), winRate: rate, regular, place: opts.place, blade: (c) => opts.side(c, false),
       record: (e, k) => { const x = pl.get(k) && pl.get(k).events.get(e); return x ? { W: x.matchW, L: x.matchL } : null; } };
     const extra = new Map();
     pool.forEach((k) => {
@@ -238,7 +286,7 @@
       return { value: v, avg: sum(all) / T, top: Math.max(1, Math.ceil((above + 1) / T * 100)), pos: T > 1 ? (T - 1 - above) / (T - 1) : 1 };
     };
     const all = new Map(pool.map((k) => [k, moments(F.get(k), S)])), best = {};
-    KINDS.forEach((kind) => { best[kind] = pool.map((k) => Math.max(0, ...all.get(k).filter((x) => x.kind === kind).map((x) => x.size))); });
+    KIND_ORDER.forEach((kind) => { best[kind] = pool.map((k) => Math.max(0, ...all.get(k).filter((x) => x.kind === kind).map((x) => x.size))); });
     all.forEach((list) => list.forEach((x) => { x.share = best[x.kind].filter((b) => b >= x.size - 1e-9).length / pool.length; }));
     return { stats, F, S, pool, standing, crowd: crowd(list, opts.side), moments: (k) => pickMoments(all.get(k)), events: opts.events, opts };
   }
@@ -394,15 +442,12 @@
       + body('Matches are wins first, then losses. Points +/– is set points scored minus set points given up.', 13));
   }
 
-  // What the percentage beside a highlight means: "3% of players made a comeback this big".
-  const DID = { comeback: 'made a comeback this big', matchrun: 'won this many matches in a row', setrun: 'won this many sets in a row', battlerun: 'won this many battles in a row', bigwin: 'won a match by this much', marathon: 'won a set this long',
-    xtremes: 'hit this many Xtremes in a match', bestday: 'had a day this good' };
   function highlights(R, o) {
     const h = R.moments, pc = (x) => Math.max(1, Math.round(x.share * 100)) + '%';
     if (!h.length) return page(o, 6, 'Season Highlights', 'Your rarest moments', body('No highlights yet. They start with a comeback, a big win or a win streak.', 19, W0));
     return page(o, 6, 'Season Highlights', h.length === 1 ? 'Your rarest moment' : 'Your ' + word(h.length) + ' rarest moments',
-      `<div style="${BAND}; padding: 26px 28px 28px">${lab((h[0].share <= 0.25 ? 'Only ' : '') + pc(h[0]) + ' of players ' + DID[h[0].kind], 20, GO, 'letter-spacing: 0.5px')}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
-      + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('of players ' + DID[x.kind], 16, GO, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`);
+      `<div style="${BAND}; padding: 26px 28px 28px">${lab((h[0].share <= 0.25 ? 'Only ' : '') + pc(h[0]) + ' of players ' + KINDS[h[0].kind][1], 20, GO, 'letter-spacing: 0.5px')}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
+      + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('of players ' + KINDS[x.kind][1], 16, GO, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`);
   }
 
   const GROUPS = [['Clutch', { comeback: 'Sets won from 2+ down', brink: 'Sets won from 0–3 and a set down', iceCold: 'Won of sets that ended 4–3', decider: 'Won of three-set matches' }],
