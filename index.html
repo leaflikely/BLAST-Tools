@@ -20,7 +20,7 @@
   <script src="cards/cards.js?v=7"></script>
   <script src="cards/card-art.js?v=2"></script>
   <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
-  <script src="season/season-report.js?v=2"></script>
+  <script src="season/season-report.js?v=3"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
        SHELL STYLES — global to the app shell only (header, nav, data panel).
@@ -18781,12 +18781,23 @@ document.querySelector('.shell-tab[data-tool="cards"]').addEventListener('click'
 const SR_TOOLS = { matchKeys: rg_buildMatchKeyMap, matchKey: rg_getMatchKey, points: rg_finishPtsR };
 const SR_FONTS = 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@500;600;700&display=swap';
 
+// The blade a combo is counted under in the blade matchups: a CX blade keeps its main, over and assist pieces, but not
+// its lock chip. SR_LEADS remembers each blade's main piece, for its picture.
+const SR_LEADS = new Map();
+function sr_blade(combo) {
+  const c = cd_parts(combo), cx = c.tiles.some(t => t.kind === 'main');
+  const name = cx ? c.tiles.filter(t => ['main', 'over', 'assist'].includes(t.kind)).map(t => t.name).join(' ') : c.blade;
+  if (!SR_LEADS.has(name)) SR_LEADS.set(name, c.tiles.find(t => t.kind === 'main' || t.kind === 'blade') || null);
+  return name;
+}
+const sr_lead = blade => SR_LEADS.get(blade);
+
 function sr_loadSeason() {
   try { const s = JSON.parse(localStorage.getItem(CD_STORE)); if (s && Array.isArray(s.events)) return { name: String(s.name || ''), events: s.events, short: s.short || {} }; } catch (e) { /* start fresh */ }
   return { name: CD_SEASON7.name, events: null, short: {} };
 }
 
-// Prints the six pages on their own, so nothing else on the site ends up in the PDF.
+// Prints the report's pages on their own, so nothing else on the site ends up in the PDF.
 async function sr_print(html, title) {
   const old = document.getElementById('sr-print'); if (old) old.remove();
   const f = document.createElement('iframe');
@@ -18852,13 +18863,13 @@ function SrReport({ Z, who, season, links }) {
   React.useEffect(() => {
     let live = true;
     setPics(null);
-    Promise.all(N.pictures(R, cd_parts).map(async t => [t, await cd_picture(t.name, t.kind).catch(() => null)])).then(list => {
+    Promise.all(N.pictures(R, cd_parts, sr_lead).map(async t => [t, await cd_picture(t.name, t.kind).catch(() => null)])).then(list => {
       if (live) setPics({ got: Object.fromEntries(list.filter(x => x[1]).map(([t, url]) => [t.id, url])), missing: list.filter(x => !x[1]).map(x => x[0].name) });
     });
     return () => { live = false; };
   }, [R]);
   const html = React.useMemo(() => N.pages(R, {
-    Z, season: season.name.trim() || 'Season', logo: rg_LOGO_SRC, date: cd_date, parts: cd_parts, pics: pics && pics.got,
+    Z, season: season.name.trim() || 'Season', logo: rg_LOGO_SRC, date: cd_date, parts: cd_parts, lead: sr_lead, pics: pics && pics.got,
     finish: (event, key) => cd_finish(event, key, links)
   }).join(''), [R, season.name, pics, links]);
   React.useLayoutEffect(() => {
@@ -18917,7 +18928,7 @@ function SrTab() {
   const chosen = React.useMemo(() => { const on = new Set(saved.events || cd_season7(events)); return events.filter(e => on.has(e.name)); }, [events, eventsMark]);
   const stats = React.useMemo(() => cd_seasonStats(rows, chosen.map(e => e.name), links), [rows, chosen, links, linkMark]);
   const Z = React.useMemo(() => window.NCBLSeason.season(stats, {
-    rows, events: chosen, minEvents: CD_MIN_EVENTS, tools: SR_TOOLS,
+    rows, events: chosen, minEvents: CD_MIN_EVENTS, tools: SR_TOOLS, blade: sr_blade,
     short: n => (saved.short[n] || '').trim() || window.NCBLSeason.shortEvent(n),
     place: (event, key) => cd_finish(event, key, links).place || null
   }), [stats, shortMark]);
@@ -18929,7 +18940,7 @@ function SrTab() {
     window.dispatchEvent(new CustomEvent('sr-season', { detail: next }));   // the Cards tab shows the same season
   }
   function tick(name, on) { const now = chosen.map(e => e.name).filter(n => n !== name); change({ events: on ? now.concat(name) : now }); }
-  const head = <React.Fragment><h2>SEASON REPORT</h2><p className="sr-note">Six pages about one player's whole season. The season name and events are shared with the Cards tab.</p></React.Fragment>;
+  const head = <React.Fragment><h2>SEASON REPORT</h2><p className="sr-note">Seven pages about one player's whole season. The season name and events are shared with the Cards tab.</p></React.Fragment>;
   if (!rows.length) return <div className="sr-app">{head}<p className="sr-note">Waiting for the battle data. It loads by itself after you sign in.</p></div>;
   const ready = Z.pool.includes(who);
   return (

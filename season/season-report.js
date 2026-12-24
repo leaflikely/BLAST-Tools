@@ -6,6 +6,9 @@
 (function (root) {
   const SET_POINTS = 4;              // a set goes to whoever reaches 4, and a set score never shows more than 4
   const MIN_FACED = 6;               // battles against a combo before it is listed under hardest / best to face
+  const MIN_BOSS = 10;               // battles against a combo before it can be the Nemesis or the Freebie
+  const MIN_EDGE = 5;                // the player's own battles in a blade matchup (or with a combo) before it is compared with everyone's
+  const MIN_CROWD = 15;              // battles by everyone else before their PPB is used for that comparison
   const MIN_DAY = 15;                // battles at one event before it can be the best day
   const UPSET_GAP = 0.08;            // an upset is beating a player whose battle win rate is this much higher
   const low = (v) => String(v == null ? '' : v).trim().toLowerCase();
@@ -106,6 +109,33 @@
     return players;
   }
 
+  // How a player does in each blade matchup, and with each combo, next to everyone else in the same spot.
+  // "Everyone else" leaves out every battle the player was in. blade(combo) gives the blade's name.
+  function crowd(list, blade) {
+    const all = new Map(), combos = new Map(), own = new Map(), names = new Map();
+    const bladeOf = (c) => { if (!names.has(c)) names.set(c, blade(c)); return names.get(c); };
+    const add = (map, id, pts) => { if (!map.has(id)) map.set(id, { w: 0, n: 0, pts: 0 }); const x = map.get(id); x.n++; x.pts += pts; if (pts > 0) x.w++; };
+    list.forEach((b) => b.who.forEach((k, i) => {
+      const mine = b.combo[i], theirs = b.combo[1 - i], pts = i === b.win ? b.pts : -b.pts;
+      if (!own.has(k)) own.set(k, { blades: new Map(), combos: new Map() });
+      if (mine) { add(combos, mine, pts); add(own.get(k).combos, mine, pts); }
+      if (!mine || !theirs || bladeOf(mine) === bladeOf(theirs)) return;   // the same blade on both sides always evens out
+      const id = bladeOf(mine) + '|' + bladeOf(theirs);
+      add(all, id, pts); add(own.get(k).blades, id, pts);
+    }));
+    const line = (x, n, pts) => ({ w: x.w, l: x.n - x.w, n: x.n, ppb: x.pts / x.n, others: n, theirs: pts / n, gap: x.pts / x.n - pts / n });
+    return (key) => {
+      const me = own.get(key), edges = [], used = [];
+      me.blades.forEach((x, id) => {
+        const [blade_, foe] = id.split('|'), t = all.get(id), back = me.blades.get(foe + '|' + blade_) || { n: 0, pts: 0 };
+        const n = t.n - x.n - back.n, pts = t.pts - x.pts + back.pts;
+        if (x.n >= MIN_EDGE && n >= MIN_CROWD) edges.push({ blade: blade_, foe, ...line(x, n, pts) });
+      });
+      me.combos.forEach((x, name) => { const t = combos.get(name), n = t.n - x.n; if (x.n >= MIN_EDGE && n >= MIN_CROWD) used.push({ name, ...line(x, n, t.pts - x.pts) }); });
+      return { edges, used: used.sort((a, b) => b.n - a.n) };
+    };
+  }
+
   /* ── HIGHLIGHTS ───────────────────────────────────────────────────────── */
   const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
   const word = (n) => WORDS[n] || String(n);
@@ -184,9 +214,9 @@
   }
 
   /* ── ONE SEASON ───────────────────────────────────────────────────────── */
-  // stats = cd_seasonStats(...). opts: { rows, events: [{ name, first }], short: name -> short name, place(event, key), minEvents, tools }
+  // stats = cd_seasonStats(...). opts: { rows, events: [{ name, first }], short: name -> short name, place(event, key), blade(combo) -> blade name, minEvents, tools }
   function season(stats, opts) {
-    const F = facts(battles(opts.rows, opts.events.map((e) => e.name), opts.tools)), pl = stats.players;
+    const list = battles(opts.rows, opts.events.map((e) => e.name), opts.tools), F = facts(list), pl = stats.players;
     const regular = (k) => !!pl.get(k) && pl.get(k).events.size >= opts.minEvents;
     const pool = [...pl.keys()].filter((k) => regular(k) && F.has(k));
     const rate = (k) => (pl.get(k) && pl.get(k).values.battles) || 0;
@@ -210,7 +240,7 @@
     const all = new Map(pool.map((k) => [k, moments(F.get(k), S)])), best = {};
     KINDS.forEach((kind) => { best[kind] = pool.map((k) => Math.max(0, ...all.get(k).filter((x) => x.kind === kind).map((x) => x.size))); });
     all.forEach((list) => list.forEach((x) => { x.share = best[x.kind].filter((b) => b >= x.size - 1e-9).length / pool.length; }));
-    return { stats, F, S, pool, standing, moments: (k) => pickMoments(all.get(k)), events: opts.events, opts };
+    return { stats, F, S, pool, standing, crowd: crowd(list, opts.blade), moments: (k) => pickMoments(all.get(k)), events: opts.events, opts };
   }
 
   // Everything one player's pages say, worked out before anything is drawn.
@@ -226,6 +256,7 @@
       events: mine.filter((e) => f.used.has(c.name) && f.used.get(c.name).events.has(e.name)).map((e) => ({ event: e.name, ...f.used.get(c.name).events.get(e.name) })) })).sort((a, b) => b.n - a.n || a.first - b.first);
     if (deck) deck.combos = deck.combos.slice().sort((a, b) => { const n = (x) => (p.combos.get(x) ? p.combos.get(x).w + p.combos.get(x).l : 0); return n(b) - n(a); }).slice(0, 3);
     const faced = [...f.faced.entries()].map(([name, c]) => ({ name, w: c.w, l: c.l, n: c.w + c.l, ppb: c.pts / (c.w + c.l) })).filter((c) => c.n >= MIN_FACED).sort((a, b) => a.ppb - b.ppb || b.n - a.n);
+    const versus = matchups(Z.crowd(key), faced);
     const opps = [...f.opp.values()].map((o) => {
       const W = o.matches.filter((m) => m.res === 'W').length, L = o.matches.filter((m) => m.res === 'L').length;
       return { ...o, name: S.name(o.key), W, L, pts: sum(o.matches.map((m) => m.margin)), n: o.w + o.l, ev: o.events.size, last: o.matches[o.matches.length - 1] };
@@ -234,8 +265,21 @@
     const rival = opps.slice().sort((a, b) => b.ev - a.ev || (b.W + b.L > 1) - (a.W + a.L > 1) || Math.abs(a.W - a.L) - Math.abs(b.W - b.L) || b.n - a.n)[0] || null;
     const fav = opps.filter((o) => o !== rival && o.W > o.L && o.pts > 0).sort((a, b) => b.pts - a.pts || b.n - a.n)[0] || null;
     const owed = opps.filter((o) => o !== rival && o.L > o.W).sort((a, b) => (b.L - b.W) - (a.L - a.W) || b.n - a.n)[0] || null;
-    return { key, p, f, mine, at, deck, combos, opps, rival, fav, owed, st: (k) => Z.standing(key, k),
-      hard: faced.filter((c) => c.ppb < 0).slice(0, 3), easy: faced.filter((c) => c.ppb > 0).reverse().slice(0, 3), moments: Z.moments(key) };
+    return { key, p, f, mine, at, deck, combos, opps, rival, fav, owed, st: (k) => Z.standing(key, k), ...versus, moments: Z.moments(key) };
+  }
+
+  // Nemesis and Freebie: the combos that scored the most and the fewest PPB against the player. Someone who has not met two
+  // combos often enough is judged on the lower minimum. The lists beside them never repeat either one.
+  // Potential Weakness: everyone else comes out ahead in the matchup, but the player does not. Overcomers: the other way round.
+  // With no such matchup, the one furthest from everyone else's PPB is shown instead (near: true).
+  function matchups(C, faced) {
+    const often = faced.filter((c) => c.n >= MIN_BOSS), from = often.length > 1 ? often : faced;
+    const nemesis = from[0] || null, freebie = from.length > 1 ? from[from.length - 1] : null, rest = faced.filter((c) => c !== nemesis && c !== freebie);
+    const pick = (dir) => {
+      const all = C.edges.filter((e) => e.gap * dir > 0).sort((a, b) => (b.gap - a.gap) * dir || b.n - a.n), true_ = all.filter((e) => e.ppb * dir > 0 && e.theirs * dir < 0);
+      return { near: !true_.length, list: true_.length ? true_.slice(0, 3) : all.slice(0, 1) };
+    };
+    return { nemesis, freebie, often: from === often, hard: rest.filter((c) => c.ppb < 0).slice(0, 3), easy: rest.filter((c) => c.ppb > 0).reverse().slice(0, 3), weak: pick(-1), over: pick(1), shared: C.used.slice(0, 5) };
   }
 
   /* ── DRAWING (approved design, letter size: 816 x 1056 px) ────────────── */
@@ -266,7 +310,7 @@
 
   function page(o, n, title, kick, inner) {
     return `<section class="sr-page" aria-label="${esc(title)}" style="width: 816px; height: 1056px; position: relative; overflow: hidden; box-sizing: border-box; background: ${BG}; color: ${W0}; font-family: Inter, sans-serif; text-align: left; -webkit-print-color-adjust: exact; print-color-adjust: exact">${rings()}
-<div style="position: absolute; left: 48px; right: 48px; top: 36px; display: flex; align-items: center; gap: 14px"><img src="${esc(o.logo)}" alt="NCBL logo" style="width: 64px; height: 64px; object-fit: contain"><div style="flex: 1 1 0; min-width: 0">${lab('NorCal Beyblade League', 13, W0)}${big('Season report: ' + o.name, 24, W0, 'margin-top: 4px', 'div', true)}</div><div style="text-align: right">${big(o.season, 28, W0, 'white-space: nowrap')}${big(n + ' / 6', 22, GO, 'margin-top: 7px')}</div></div>
+<div style="position: absolute; left: 48px; right: 48px; top: 36px; display: flex; align-items: center; gap: 14px"><img src="${esc(o.logo)}" alt="NCBL logo" style="width: 64px; height: 64px; object-fit: contain"><div style="flex: 1 1 0; min-width: 0">${lab('NorCal Beyblade League', 13, W0)}${big('Season report: ' + o.name, 24, W0, 'margin-top: 4px', 'div', true)}</div><div style="text-align: right">${big(o.season, 28, W0, 'white-space: nowrap')}${big(n + ' / ' + PAGES.length, 22, GO, 'margin-top: 7px')}</div></div>
 <div class="sr-body" style="position: absolute; left: 48px; right: 48px; top: 126px; bottom: 40px"><div class="sr-fit" style="display: flex; flex-direction: column; gap: 22px; height: 100%"><div>${lab(kick, 14)}${big(title, 50, W0, 'margin-top: 6px', 'h1')}</div>${inner}</div></div></section>`;
   }
 
@@ -310,13 +354,27 @@
   function league(R, o) {
     const st = R.st, f = R.f;
     const strip = (l, k, show) => { const s = st(k), x = s.pos === null ? null : s.pos * 100; return `<div style="display: grid; grid-template-columns: 200px minmax(0, 1fr) 150px; align-items: center; gap: 18px"><div>${lab(l, 17, W0, 'letter-spacing: 0.3px')}${body('Average player: ' + pct0(s.avg), 13, MU, 'margin-top: 2px')}</div><div style="position: relative; height: 6px; border-radius: 3px; background: rgba(169,177,214,0.22)"><div style="position: absolute; left: 50%; top: -5px; width: 2px; height: 16px; background: ${MU}"></div>${x === null ? '' : `<div style="position: absolute; left: calc(${x.toFixed(1)}% - 9px); top: -6px; width: 18px; height: 18px; border-radius: 50%; background: ${GO}"></div>`}</div><div style="text-align: right">${big(s.value === null ? 'None yet' : show(s.value), 24)}${s.top !== null && s.top <= 50 ? lab('Top ' + s.top + '%', 14, GO, 'margin-top: 4px; letter-spacing: 0.3px') : ''}</div></div>`; };
-    const cols = [['Combo faced', 46, 'left'], ['Record', 20, 'left'], ['Battles', 17, 'right'], ['PPB', 17, 'right']], list = (l, none) => (l.length ? table(cols, l.map((c) => [c.name, c.w + '–' + c.l, String(c.n), ppb(c.ppb)]), 5) : body(none, 14, MU));
     const wire = st('wire');
-    return page(o, 3, 'You Against The League', 'Percentiles and matchups',
+    return page(o, 3, 'You Against The League', 'Percentiles and combos',
       `<div style="${BAND}; padding: 22px 20px"><div style="display: flex; flex-direction: column; gap: 12px">${strip('Match win %', 'matches', pct1)}${strip('Set win %', 'sets', pct1)}${strip('Battle win %', 'battles', pct1)}${strip('Comeback %', 'comeback', pct1)}${strip('Xtremes, % of your wins', 'xtreme', pct1)}</div>${body('Comeback % is how often you still won a set after falling 2 or more points behind.', 13, MU, 'margin-top: 18px')}</div>`
-      + `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px"><div>${lab('Hardest combos to face', 14, RO, 'margin-bottom: 10px')}${list(R.hard, 'No combo you met often has the better of you.')}</div><div>${lab('Best combos to face', 14, GR, 'margin-bottom: 10px')}${list(R.easy, 'None yet. Next season is wide open.')}</div></div>`
-      + body('Only combos you faced in ' + MIN_FACED + ' or more battles, sorted by PPB (points won minus points lost, per battle).', 13)
+      + `<div>${lab("Your combo vs. everyone's", 14, GO, 'margin-bottom: 10px')}${R.shared.length ? table([['Combo', 40, 'left'], ['Your battles', 14, 'right'], ['Your PPB', 14, 'right'], ["Everyone else's", 17, 'right'], ['Difference', 15, 'right']], R.shared.map((c) => [c.name, String(c.n), [signed(c.ppb), W0], [signed(c.theirs), MU], ppb(c.gap)]), 6) : body('Nobody else used your combos enough to compare.', 14, MU)}</div>`
+      + body("Your most used combos, next to every other player's battles with the same combo.", 13)
       + `<div style="${BAND}; padding: 20px 24px; display: flex; align-items: center; justify-content: space-between; gap: 24px"><div>${lab('Sets that ended 4–3', 14)}${body(cap(wire, (x) => pct0(x) + ' won'), 14, W0, 'margin-top: 8px')}</div>${big(f.wireW + '–' + f.wireL, 64)}</div>`);
+  }
+
+  function versus(R, o) {
+    const boss = (l, c, x, tie) => `<div style="${BAND}; padding: 16px 18px">${lab(l, 20, c)}${x ? `<div style="margin-top: 12px">${comboArt(x.name, o)}</div><div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px"><div>${big(signed(-x.ppb), 44, c)}${lab('PPB against you', 14, W0, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="text-align: right">${big(x.w + '–' + x.l, 32)}${body('Your record in ' + x.n + ' battles', 13, MU, 'margin-top: 6px')}</div></div>${tie ? body(tie, 13, MU, 'margin-top: 10px') : ''}` : body('You have not met enough combos ' + MIN_FACED + ' or more times yet.', 14, MU, 'margin-top: 12px')}</div>`;
+    const cols = [['Combo faced', 50, 'left'], ['Record', 16, 'left'], ['Battles', 17, 'right'], ['PPB', 17, 'right']];
+    const also = (l, c, x) => `<div>${x.length ? lab(l, 14, c, 'margin-bottom: 8px') + table(cols, x.map((r) => [r.name, r.w + '–' + r.l, String(r.n), ppb(r.ppb)]), 4) : ''}</div>`;
+    const pic = (blade) => { const t = o.lead(blade), src = t && o.pics && o.pics[t.kind + '|' + t.name]; return src ? `<img src="${esc(src)}" alt="" style="width: 46px; height: 46px; object-fit: contain; display: block">` : '<div style="width: 46px; height: 46px; border-radius: 50%; border: 2px dashed rgba(169,177,214,0.35); box-sizing: border-box"></div>'; };
+    const edge = (l, c, x, why, near) => { const col = 'display: grid; grid-template-columns: 96px minmax(0, 1fr) 46px 46px; gap: 8px; align-items: center', num = (v, k) => big(signed(v), 21, k, 'text-align: right');
+      return `<div>${lab(l, 20, c)}${body(!x.list.length ? 'None yet. Next season is wide open.' : x.near ? near : why, 13, MU, 'margin-top: 4px')}${x.list.length ? `<div style="${col}; margin-top: 8px"><span></span><span></span>${lab('You', 14, MU, 'text-align: right; letter-spacing: 0.3px')}${lab('Others', 14, MU, 'text-align: right; letter-spacing: 0.3px')}</div>` : ''}${x.list.map((e, i) => `<div style="${col}; padding: 8px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div style="display: flex; gap: 4px">${pic(e.blade)}${pic(e.foe)}</div><div style="min-width: 0">${lab(e.blade, 17, W0, 'letter-spacing: 0.2px', true)}${lab('vs. ' + e.foe, 17, W0, 'letter-spacing: 0.2px', true)}${body(e.w + '–' + e.l + ' record', 12, MU)}</div>${num(e.ppb, c)}${num(e.theirs, W0)}</div>`).join('')}</div>`; };
+    const N = R.nemesis, E = R.freebie, two = (x, gap) => `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: ${gap}px">${x}</div>`;
+    return page(o, 4, 'Your Matchups', 'What you beat, and what beats you',
+      two(boss('Nemesis', RO, N, N && N.ppb >= 0 ? 'The toughest you met, and you still held your own.' : '') + boss('Freebie', GR, E, E && E.ppb <= 0 ? 'The closest you have to an easy one so far.' : ''), 14)
+      + (R.hard.length || R.easy.length ? two(also('Also hard to face', RO, R.hard) + also('Also good to face', GR, R.easy), 28) : '')
+      + two(edge('Potential Weakness', RO, R.weak, 'Others come out ahead here. You haven\'t yet.', 'Where you trail everyone else the most.') + edge('Overcomers', GR, R.over, 'Others come out behind here. You come out ahead.', "Where you beat everyone else's PPB the most."), 28)
+      + body('Numbers are PPB (points won minus points lost, per battle). Others means every battle by other players in the same blade matchup.' + (R.often ? ' Nemesis and Freebie are combos you faced ' + MIN_BOSS + ' or more times, and the lists under them ' + MIN_FACED + ' or more.' : ' Combos listed are ones you faced ' + MIN_FACED + ' or more times.'), 13));
   }
 
   function rivals(R, o) {
@@ -327,7 +385,7 @@
     if (a) cards.push(feat('Favorite opponent', a.name, a.W + '–' + a.L, dash(a.pts) + ' points across ' + many(a.n, 'battle'), a.pts >= Math.max(...R.opps.map((x) => x.pts)) ? 'Your best score against one player' : 'One of your best scores against a player', GR));
     if (u) cards.push(feat('Unfinished business', u.name, u.W + '–' + u.L, (u.L - u.W === 1 ? 'One win' : word(u.L - u.W).replace(/^./, (x) => x.toUpperCase()) + ' wins') + ' away from even', 'Your next match to look forward to', MU));
     const rows = R.opps.slice(0, 10).map((x) => [x.name, x.W + '–' + x.L, x.w + ' of ' + x.n, [dash(x.pts), x.pts > 0 ? GR : x.pts < 0 ? RO : W0], '', x.last ? (x.last.res === 'W' ? 'Won ' : x.last.res === 'L' ? 'Lost ' : 'Tied ') + x.last.W + '–' + x.last.L + ', ' + S.short(x.last.event) : '']);
-    return page(o, 4, 'Head To Head', many(R.opps.length, 'different opponent'),
+    return page(o, 5, 'Head To Head', many(R.opps.length, 'different opponent'),
       grid(3, tile('Opponents faced', R.opps.length) + tile('Beaten at least once', R.opps.filter((x) => x.W).length) + tile('Never lost to', R.opps.filter((x) => !x.L).length)) + (cards.length ? grid(3, cards.join('')) : '')
       + `<div>${lab('Players you met most', 14, GO, 'margin-bottom: 8px')}${table([['Opponent', 25, 'left'], ['Matches', 12, 'left'], ['Battles won', 17, 'left'], ['Points +/–', 13, 'right'], ['', 4, 'left'], ['Last meeting', 29, 'left']], rows, 5)}</div>`
       + body('Matches are wins first, then losses. Points +/– is set points scored minus set points given up.', 13));
@@ -335,8 +393,8 @@
 
   function highlights(R, o) {
     const h = R.moments, pc = (x) => Math.max(1, Math.round(x.share * 100)) + '%';
-    if (!h.length) return page(o, 5, 'Season Highlights', 'Your rarest moments', body('No highlights yet. They start with a comeback, an upset or a win streak.', 19, W0));
-    return page(o, 5, 'Season Highlights', h.length === 1 ? 'Your rarest moment' : 'Your ' + word(h.length) + ' rarest moments',
+    if (!h.length) return page(o, 6, 'Season Highlights', 'Your rarest moments', body('No highlights yet. They start with a comeback, an upset or a win streak.', 19, W0));
+    return page(o, 6, 'Season Highlights', h.length === 1 ? 'Your rarest moment' : 'Your ' + word(h.length) + ' rarest moments',
       `<div style="${BAND}; padding: 26px 28px 28px">${lab(pc(h[0]) + ' moment', 20)}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
       + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('moment', 16, GO, 'margin-top: 3px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`
       + body((/^(8|11%|18%)/.test(pc(h[0])) ? 'An ' : 'A ') + pc(h[0]) + ' moment is one that only ' + pc(h[0]) + ' of players matched this season.', 13));
@@ -369,21 +427,24 @@
       }).join('')}</div></div>`;
     }).join('');
     const n = (m) => all.filter((x) => x === m).length, kick = ['gold', 'silver', 'bronze'].filter(n).map((m) => n(m) + ' ' + m).join(', ');
-    return page(o, 6, 'Badges', kick || 'Your season medals',
+    return page(o, 7, 'Badges', kick || 'Your season medals',
       (rows ? `<div style="display: flex; flex-direction: column; gap: 4px">${rows}</div>` : body('No medals this season. They start at the top 50% of players in a stat.', 19, W0))
       + body('Your best three in each group. Gold is the top 15% of players this season, silver the top 30%, bronze the top 50%. The Finishes badges leave out wins by Own Finish.', 13));
   }
 
-  // o: { Z, season, logo, date(ms), finish(event, key), parts(combo), pics }
+  const PAGES = [overview, played, league, versus, rivals, highlights, badges];
+  // o: { Z, season, logo, date(ms), finish(event, key), parts(combo), lead(blade) -> its main piece, pics }
   function pages(R, o) {
     const x = { ...o, name: R.p.name };
-    return [overview, played, league, rivals, highlights, badges].map((f) => f(R, x));
+    return PAGES.map((f) => f(R, x));
   }
 
   // The pictures the pages need: [{ name, kind }].
-  function pictures(R, parts) {
+  function pictures(R, parts, lead) {
     const seen = new Map();
-    (R.deck ? R.deck.combos : []).forEach((c) => parts(c).tiles.forEach((t) => { if (t.name) seen.set(t.kind + '|' + t.name, t); }));
+    const add = (t) => { if (t && t.name) seen.set(t.kind + '|' + t.name, t); };
+    [...(R.deck ? R.deck.combos : []), ...[R.nemesis, R.freebie].filter(Boolean).map((c) => c.name)].forEach((c) => parts(c).tiles.forEach(add));
+    [...R.weak.list, ...R.over.list].forEach((e) => { add(lead(e.blade)); add(lead(e.foe)); });
     return [...seen.entries()].map(([id, t]) => ({ id, name: t.name, kind: t.kind }));
   }
 
