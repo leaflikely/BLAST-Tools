@@ -18781,16 +18781,18 @@ document.querySelector('.shell-tab[data-tool="cards"]').addEventListener('click'
 const SR_TOOLS = { matchKeys: rg_buildMatchKeyMap, matchKey: rg_getMatchKey, points: rg_finishPtsR };
 const SR_FONTS = 'https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Inter:wght@500;600;700&display=swap';
 
-// The blade a combo is counted under in the blade matchups: a CX blade keeps its main, over and assist pieces, but not
-// its lock chip. SR_LEADS remembers each blade's main piece, for its picture.
-const SR_LEADS = new Map();
-function sr_blade(combo) {
+// The name a combo is counted under in the matchups: its blade, or blade + bit (any ratchet). A CX blade keeps its main,
+// over and assist pieces, but not its lock chip. SR_SIDES remembers the pieces to picture for each name.
+const SR_SIDES = new Map();
+function sr_side(combo, withBit) {
   const c = cd_parts(combo), cx = c.tiles.some(t => t.kind === 'main');
-  const name = cx ? c.tiles.filter(t => ['main', 'over', 'assist'].includes(t.kind)).map(t => t.name).join(' ') : c.blade;
-  if (!SR_LEADS.has(name)) SR_LEADS.set(name, c.tiles.find(t => t.kind === 'main' || t.kind === 'blade') || null);
+  const blade = cx ? c.tiles.filter(t => ['main', 'over', 'assist'].includes(t.kind)).map(t => t.name).join(' ') : c.blade;
+  const tip = withBit ? c.bit || c.ratchet : '';   // a ratchet with the bit built in stands in for the bit
+  const name = [blade, tip].filter(Boolean).join(' ');
+  if (!SR_SIDES.has(name)) SR_SIDES.set(name, [c.tiles.find(t => t.kind === 'main' || t.kind === 'blade') || null, (tip && c.tiles.find(t => t.name === tip && (t.kind === 'bit' || t.kind === 'ratchet'))) || null]);
   return name;
 }
-const sr_lead = blade => SR_LEADS.get(blade);
+const sr_sideTiles = name => SR_SIDES.get(name) || [null, null];
 
 function sr_loadSeason() {
   try { const s = JSON.parse(localStorage.getItem(CD_STORE)); if (s && Array.isArray(s.events)) return { name: String(s.name || ''), events: s.events, short: s.short || {} }; } catch (e) { /* start fresh */ }
@@ -18863,13 +18865,13 @@ function SrReport({ Z, who, season, links }) {
   React.useEffect(() => {
     let live = true;
     setPics(null);
-    Promise.all(N.pictures(R, cd_parts, sr_lead).map(async t => [t, await cd_picture(t.name, t.kind).catch(() => null)])).then(list => {
+    Promise.all(N.pictures(R, cd_parts, sr_sideTiles).map(async t => [t, await cd_picture(t.name, t.kind).catch(() => null)])).then(list => {
       if (live) setPics({ got: Object.fromEntries(list.filter(x => x[1]).map(([t, url]) => [t.id, url])), missing: list.filter(x => !x[1]).map(x => x[0].name) });
     });
     return () => { live = false; };
   }, [R]);
   const html = React.useMemo(() => N.pages(R, {
-    Z, season: season.name.trim() || 'Season', logo: rg_LOGO_SRC, date: cd_date, parts: cd_parts, lead: sr_lead, pics: pics && pics.got,
+    Z, season: season.name.trim() || 'Season', logo: rg_LOGO_SRC, date: cd_date, parts: cd_parts, sideTiles: sr_sideTiles, pics: pics && pics.got,
     finish: (event, key) => cd_finish(event, key, links)
   }).join(''), [R, season.name, pics, links]);
   React.useLayoutEffect(() => {
@@ -18928,7 +18930,7 @@ function SrTab() {
   const chosen = React.useMemo(() => { const on = new Set(saved.events || cd_season7(events)); return events.filter(e => on.has(e.name)); }, [events, eventsMark]);
   const stats = React.useMemo(() => cd_seasonStats(rows, chosen.map(e => e.name), links), [rows, chosen, links, linkMark]);
   const Z = React.useMemo(() => window.NCBLSeason.season(stats, {
-    rows, events: chosen, minEvents: CD_MIN_EVENTS, tools: SR_TOOLS, blade: sr_blade,
+    rows, events: chosen, minEvents: CD_MIN_EVENTS, tools: SR_TOOLS, side: sr_side,
     short: n => (saved.short[n] || '').trim() || window.NCBLSeason.shortEvent(n),
     place: (event, key) => cd_finish(event, key, links).place || null
   }), [stats, shortMark]);

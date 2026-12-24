@@ -7,7 +7,8 @@
   const SET_POINTS = 4;              // a set goes to whoever reaches 4, and a set score never shows more than 4
   const MIN_FACED = 6;               // battles against a combo before it is listed under hardest / best to face
   const MIN_BOSS = 10;               // battles against a combo before it can be the Nemesis or the Freebie
-  const MIN_EDGE = 5;                // the player's own battles in a blade matchup (or with a combo) before it is compared with everyone's
+  const MIN_PAIR = 4;                // the player's own battles in a blade + bit matchup before it is compared with everyone's
+  const MIN_EDGE = 5;                // the same for a matchup by blade alone, or for a combo they used
   const MIN_CROWD = 15;              // battles by everyone else before their PPB is used for that comparison
   const MIN_DAY = 15;                // battles at one event before it can be the best day
   const UPSET_GAP = 0.08;            // an upset is beating a player whose battle win rate is this much higher
@@ -109,30 +110,38 @@
     return players;
   }
 
-  // How a player does in each blade matchup, and with each combo, next to everyone else in the same spot.
-  // "Everyone else" leaves out every battle the player was in. blade(combo) gives the blade's name.
-  function crowd(list, blade) {
-    const all = new Map(), combos = new Map(), own = new Map(), names = new Map();
-    const bladeOf = (c) => { if (!names.has(c)) names.set(c, blade(c)); return names.get(c); };
+  // How a player does in each matchup, and with each combo, next to everyone else in the same spot. Matchups are counted
+  // twice: by blade + bit (any ratchet), and by blade alone for players without enough battles in any blade + bit matchup.
+  // "Everyone else" leaves out every battle the player was in. side(combo, withBit) gives the name a combo is counted under.
+  function crowd(list, side) {
+    const combos = new Map(), own = new Map();
     const add = (map, id, pts) => { if (!map.has(id)) map.set(id, { w: 0, n: 0, pts: 0 }); const x = map.get(id); x.n++; x.pts += pts; if (pts > 0) x.w++; };
-    list.forEach((b) => b.who.forEach((k, i) => {
-      const mine = b.combo[i], theirs = b.combo[1 - i], pts = i === b.win ? b.pts : -b.pts;
-      if (!own.has(k)) own.set(k, { blades: new Map(), combos: new Map() });
-      if (mine) { add(combos, mine, pts); add(own.get(k).combos, mine, pts); }
-      if (!mine || !theirs || bladeOf(mine) === bladeOf(theirs)) return;   // the same blade on both sides always evens out
-      const id = bladeOf(mine) + '|' + bladeOf(theirs);
-      add(all, id, pts); add(own.get(k).blades, id, pts);
-    }));
     const line = (x, n, pts) => ({ w: x.w, l: x.n - x.w, n: x.n, ppb: x.pts / x.n, others: n, theirs: pts / n, gap: x.pts / x.n - pts / n });
-    return (key) => {
-      const me = own.get(key), edges = [], used = [];
-      me.blades.forEach((x, id) => {
-        const [blade_, foe] = id.split('|'), t = all.get(id), back = me.blades.get(foe + '|' + blade_) || { n: 0, pts: 0 };
-        const n = t.n - x.n - back.n, pts = t.pts - x.pts + back.pts;
-        if (x.n >= MIN_EDGE && n >= MIN_CROWD) edges.push({ blade: blade_, foe, ...line(x, n, pts) });
+    const each = (f) => list.forEach((b) => b.who.forEach((k, i) => f(k, b.combo[i], b.combo[1 - i], i === b.win ? b.pts : -b.pts)));
+    const mine = (map, k) => { if (!map.has(k)) map.set(k, new Map()); return map.get(k); };
+    const level = (withBit, min) => {
+      const all = new Map(), of = new Map(), names = new Map();
+      const name = (c) => { if (!names.has(c)) names.set(c, side(c, withBit)); return names.get(c); };
+      each((k, a, z, pts) => {
+        if (!a || !z || name(a) === name(z)) return;   // the same thing on both sides always evens out
+        const id = name(a) + '|' + name(z);
+        add(all, id, pts); add(mine(of, k), id, pts);
       });
-      me.combos.forEach((x, name) => { const t = combos.get(name), n = t.n - x.n; if (x.n >= MIN_EDGE && n >= MIN_CROWD) used.push({ name, ...line(x, n, t.pts - x.pts) }); });
-      return { edges, used: used.sort((a, b) => b.n - a.n) };
+      return (key) => {
+        const me = mine(of, key), out = [];
+        me.forEach((x, id) => {
+          const [a, foe] = id.split('|'), t = all.get(id), back = me.get(foe + '|' + a) || { n: 0, pts: 0 }, n = t.n - x.n - back.n;
+          if (x.n >= min && n >= MIN_CROWD) out.push({ a, foe, ...line(x, n, t.pts - x.pts + back.pts) });
+        });
+        return out;
+      };
+    };
+    each((k, a, z, pts) => { if (a) { add(combos, a, pts); add(mine(own, k), a, pts); } });
+    const pairs = level(true, MIN_PAIR), blades = level(false, MIN_EDGE);
+    return (key) => {
+      const used = [];
+      mine(own, key).forEach((x, name) => { const t = combos.get(name), n = t.n - x.n; if (x.n >= MIN_EDGE && n >= MIN_CROWD) used.push({ name, ...line(x, n, t.pts - x.pts) }); });
+      return { pairs: pairs(key), blades: blades(key), used: used.sort((a, b) => b.n - a.n) };
     };
   }
 
@@ -214,7 +223,7 @@
   }
 
   /* ── ONE SEASON ───────────────────────────────────────────────────────── */
-  // stats = cd_seasonStats(...). opts: { rows, events: [{ name, first }], short: name -> short name, place(event, key), blade(combo) -> blade name, minEvents, tools }
+  // stats = cd_seasonStats(...). opts: { rows, events: [{ name, first }], short: name -> short name, place(event, key), side(combo, withBit) -> the name it is counted under in the matchups, minEvents, tools }
   function season(stats, opts) {
     const list = battles(opts.rows, opts.events.map((e) => e.name), opts.tools), F = facts(list), pl = stats.players;
     const regular = (k) => !!pl.get(k) && pl.get(k).events.size >= opts.minEvents;
@@ -240,7 +249,7 @@
     const all = new Map(pool.map((k) => [k, moments(F.get(k), S)])), best = {};
     KINDS.forEach((kind) => { best[kind] = pool.map((k) => Math.max(0, ...all.get(k).filter((x) => x.kind === kind).map((x) => x.size))); });
     all.forEach((list) => list.forEach((x) => { x.share = best[x.kind].filter((b) => b >= x.size - 1e-9).length / pool.length; }));
-    return { stats, F, S, pool, standing, crowd: crowd(list, opts.blade), moments: (k) => pickMoments(all.get(k)), events: opts.events, opts };
+    return { stats, F, S, pool, standing, crowd: crowd(list, opts.side), moments: (k) => pickMoments(all.get(k)), events: opts.events, opts };
   }
 
   // Everything one player's pages say, worked out before anything is drawn.
@@ -271,13 +280,15 @@
   // Nemesis and Freebie: the combos that scored the most and the fewest PPB against the player. Someone who has not met two
   // combos often enough is judged on the lower minimum. The lists beside them never repeat either one.
   // Potential Weakness: everyone else comes out ahead in the matchup, but the player does not. Overcomers: the other way round.
-  // With no such matchup, the one furthest from everyone else's PPB is shown instead (near: true).
+  // Blade + bit matchups come first. With none, the same by blade alone, and with none of those either, the blade matchup
+  // furthest from everyone else's PPB (near: true).
   function matchups(C, faced) {
     const often = faced.filter((c) => c.n >= MIN_BOSS), from = often.length > 1 ? often : faced;
     const nemesis = from[0] || null, freebie = from.length > 1 ? from[from.length - 1] : null, rest = faced.filter((c) => c !== nemesis && c !== freebie);
     const pick = (dir) => {
-      const all = C.edges.filter((e) => e.gap * dir > 0).sort((a, b) => (b.gap - a.gap) * dir || b.n - a.n), true_ = all.filter((e) => e.ppb * dir > 0 && e.theirs * dir < 0);
-      return { near: !true_.length, list: true_.length ? true_.slice(0, 3) : all.slice(0, 1) };
+      const beyond = (list) => list.filter((e) => e.gap * dir > 0).sort((a, b) => (b.gap - a.gap) * dir || b.n - a.n), real = (e) => e.ppb * dir > 0 && e.theirs * dir < 0;
+      const pairs = beyond(C.pairs).filter(real), all = beyond(C.blades), blades = all.filter(real);
+      return { byBlade: !pairs.length, near: !pairs.length && !blades.length, list: pairs.length ? pairs.slice(0, 3) : blades.length ? blades.slice(0, 3) : all.slice(0, 1) };
     };
     return { nemesis, freebie, often: from === often, hard: rest.filter((c) => c.ppb < 0).slice(0, 3), easy: rest.filter((c) => c.ppb > 0).reverse().slice(0, 3), weak: pick(-1), over: pick(1), shared: C.used.slice(0, 5) };
   }
@@ -366,15 +377,16 @@
     const boss = (l, c, x, tie) => `<div style="${BAND}; padding: 16px 18px">${lab(l, 20, c)}${x ? `<div style="margin-top: 12px">${comboArt(x.name, o)}</div><div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px"><div>${big(signed(-x.ppb), 44, c)}${lab('PPB against you', 14, W0, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="text-align: right">${big(x.w + '–' + x.l, 32)}${body('Your record in ' + x.n + ' battles', 13, MU, 'margin-top: 6px')}</div></div>${tie ? body(tie, 13, MU, 'margin-top: 10px') : ''}` : body('You have not met enough combos ' + MIN_FACED + ' or more times yet.', 14, MU, 'margin-top: 12px')}</div>`;
     const cols = [['Combo faced', 50, 'left'], ['Record', 16, 'left'], ['Battles', 17, 'right'], ['PPB', 17, 'right']];
     const also = (l, c, x) => `<div>${x.length ? lab(l, 14, c, 'margin-bottom: 8px') + table(cols, x.map((r) => [r.name, r.w + '–' + r.l, String(r.n), ppb(r.ppb)]), 4) : ''}</div>`;
-    const pic = (blade) => { const t = o.lead(blade), src = t && o.pics && o.pics[t.kind + '|' + t.name]; return src ? `<img src="${esc(src)}" alt="" style="width: 46px; height: 46px; object-fit: contain; display: block">` : '<div style="width: 46px; height: 46px; border-radius: 50%; border: 2px dashed rgba(169,177,214,0.35); box-sizing: border-box"></div>'; };
-    const edge = (l, c, x, why, near) => { const col = 'display: grid; grid-template-columns: 96px minmax(0, 1fr) 46px 46px; gap: 8px; align-items: center', num = (v, k) => big(signed(v), 21, k, 'text-align: right');
-      return `<div>${lab(l, 20, c)}${body(!x.list.length ? 'None yet. Next season is wide open.' : x.near ? near : why, 13, MU, 'margin-top: 4px')}${x.list.length ? `<div style="${col}; margin-top: 8px"><span></span><span></span>${lab('You', 14, MU, 'text-align: right; letter-spacing: 0.3px')}${lab('Others', 14, MU, 'text-align: right; letter-spacing: 0.3px')}</div>` : ''}${x.list.map((e, i) => `<div style="${col}; padding: 8px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div style="display: flex; gap: 4px">${pic(e.blade)}${pic(e.foe)}</div><div style="min-width: 0">${lab(e.blade, 17, W0, 'letter-spacing: 0.2px', true)}${lab('vs. ' + e.foe, 17, W0, 'letter-spacing: 0.2px', true)}${body(e.w + '–' + e.l + ' record', 12, MU)}</div>${num(e.ppb, c)}${num(e.theirs, W0)}</div>`).join('')}</div>`; };
+    const src = (t) => t && o.pics && o.pics[t.kind + '|' + t.name];
+    const pic = (name) => { const [lead, bit] = o.sideTiles(name); return `<div style="position: relative; width: 46px; height: 46px">${src(lead) ? `<img src="${esc(src(lead))}" alt="" style="width: 44px; height: 44px; object-fit: contain; display: block">` : '<div style="width: 44px; height: 44px; border-radius: 50%; border: 2px dashed rgba(169,177,214,0.35); box-sizing: border-box"></div>'}${src(bit) ? `<img src="${esc(src(bit))}" alt="" style="position: absolute; right: -3px; bottom: -5px; width: 24px; height: 24px; object-fit: contain">` : ''}</div>`; };
+    const edge = (l, c, x, why, near) => { const col = 'display: grid; grid-template-columns: 98px minmax(0, 1fr) 42px 42px; gap: 7px; align-items: center', num = (v, k) => big(signed(v), 21, k, 'text-align: right');
+      return `<div>${lab(l, 20, c)}${body(!x.list.length ? 'None yet. Next season is wide open.' : x.near ? near : why + (x.byBlade ? ' Any bit.' : ''), 13, MU, 'margin-top: 4px')}${x.list.length ? `<div style="${col}; margin-top: 8px"><span></span><span></span>${lab('You', 14, MU, 'text-align: right; letter-spacing: 0.3px')}${lab('Others', 14, MU, 'text-align: right; letter-spacing: 0.3px')}</div>` : ''}${x.list.map((e, i) => `<div style="${col}; padding: 8px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div style="display: flex; gap: 6px">${pic(e.a)}${pic(e.foe)}</div><div style="min-width: 0">${lab(e.a, 17, W0, 'letter-spacing: 0.2px', true)}${lab('vs. ' + e.foe, 17, W0, 'letter-spacing: 0.2px', true)}${body(e.w + '–' + e.l + ' record', 12, MU)}</div>${num(e.ppb, c)}${num(e.theirs, W0)}</div>`).join('')}</div>`; };
     const N = R.nemesis, E = R.freebie, two = (x, gap) => `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: ${gap}px">${x}</div>`;
     return page(o, 4, 'Your Matchups', 'What you beat, and what beats you',
       two(boss('Nemesis', RO, N, N && N.ppb >= 0 ? 'The toughest you met, and you still held your own.' : '') + boss('Freebie', GR, E, E && E.ppb <= 0 ? 'The closest you have to an easy one so far.' : ''), 14)
       + (R.hard.length || R.easy.length ? two(also('Also hard to face', RO, R.hard) + also('Also good to face', GR, R.easy), 28) : '')
       + two(edge('Potential Weakness', RO, R.weak, 'Others come out ahead here. You haven\'t yet.', 'Where you trail everyone else the most.') + edge('Overcomers', GR, R.over, 'Others come out behind here. You come out ahead.', "Where you beat everyone else's PPB the most."), 28)
-      + body('Numbers are PPB (points won minus points lost, per battle). Others means every battle by other players in the same blade matchup.' + (R.often ? ' Nemesis and Freebie are combos you faced ' + MIN_BOSS + ' or more times, and the lists under them ' + MIN_FACED + ' or more.' : ' Combos listed are ones you faced ' + MIN_FACED + ' or more times.'), 13));
+      + body('Numbers are PPB (points won minus points lost, per battle). Others means every battle by other players in the same matchup. Ratchets are combined.' + (R.often ? ' Nemesis and Freebie are combos you faced ' + MIN_BOSS + ' or more times, and the lists under them ' + MIN_FACED + ' or more.' : ' Combos listed are ones you faced ' + MIN_FACED + ' or more times.'), 13));
   }
 
   function rivals(R, o) {
@@ -433,18 +445,18 @@
   }
 
   const PAGES = [overview, played, league, versus, rivals, highlights, badges];
-  // o: { Z, season, logo, date(ms), finish(event, key), parts(combo), lead(blade) -> its main piece, pics }
+  // o: { Z, season, logo, date(ms), finish(event, key), parts(combo), sideTiles(name) -> [blade piece, bit] for a matchup name, pics }
   function pages(R, o) {
     const x = { ...o, name: R.p.name };
     return PAGES.map((f) => f(R, x));
   }
 
   // The pictures the pages need: [{ name, kind }].
-  function pictures(R, parts, lead) {
+  function pictures(R, parts, sideTiles) {
     const seen = new Map();
     const add = (t) => { if (t && t.name) seen.set(t.kind + '|' + t.name, t); };
     [...(R.deck ? R.deck.combos : []), ...[R.nemesis, R.freebie].filter(Boolean).map((c) => c.name)].forEach((c) => parts(c).tiles.forEach(add));
-    [...R.weak.list, ...R.over.list].forEach((e) => { add(lead(e.blade)); add(lead(e.foe)); });
+    [...R.weak.list, ...R.over.list].forEach((e) => { sideTiles(e.a).forEach(add); sideTiles(e.foe).forEach(add); });
     return [...seen.entries()].map(([id, t]) => ({ id, name: t.name, kind: t.kind }));
   }
 
