@@ -11,7 +11,6 @@
   const MIN_EDGE = 5;                // the same for a matchup by blade alone, or for a combo they used
   const MIN_CROWD = 15;              // battles by everyone else before their PPB is used for that comparison
   const MIN_DAY = 15;                // battles at one event before it can be the best day
-  const UPSET_GAP = 0.08;            // an upset is beating a player whose battle win rate is this much higher
   const low = (v) => String(v == null ? '' : v).trim().toLowerCase();
   const sum = (list) => list.reduce((a, b) => a + b, 0);
 
@@ -152,12 +151,12 @@
   const A_FIN = { 'Xtreme Finish': 'an Xtreme Finish', 'Over Finish': 'an Over Finish', 'Burst Finish': 'a Burst Finish', 'Spin Finish': 'a Spin Finish', 'Own Finish': 'an Own Finish' };
   const ending = (fin) => (A_FIN[fin] ? ', ending on ' + A_FIN[fin] : '');
   const wonMatch = (m) => (m.res === 'W' ? ' You won the match ' + m.W + '–' + m.L + '.' : '');
-  const KINDS = ['comeback', 'upset', 'streak', 'bigwin', 'marathon', 'xtremes', 'bestday', 'payback'];
+  const KINDS = ['comeback', 'streak', 'bigwin', 'marathon', 'xtremes', 'bestday'];
 
-  // Every moment a player had, each with a size (bigger = rarer). S = { short, name, winRate, regular, top25, place }.
+  // Every moment a player had, each with a size (bigger = rarer). S = { short, name, winRate, regular, place }.
+  // A moment must not depend on who the opponent was (no upsets or paybacks): Leaf does not count those as rare.
   function moments(p, S) {
     const out = [], add = (kind, size, x) => out.push({ kind, size, ...x });
-    const beaten = new Map(), last = new Map(), paid = [];
     p.matches.forEach((m) => {
       const opp = S.name(m.opp), at = S.short(m.event), base = { match: m.id, opp: m.opp, event: m.event, ts: m.ts };
       m.sets.forEach((s) => {
@@ -173,25 +172,11 @@
         if (m.margin >= 5) {
           const scores = m.sets.map((s) => s.my + '–' + s.their), same = m.sets.length > 1 && scores.every((s) => s === scores[0]);
           const shut = m.sets.every((s) => s.their === 0);
-          add('bigwin', m.margin, { ...base, title: m.W + '–' + m.L + ' Over ' + opp,
-            text: 'At ' + at + ', ' + (same ? scores[0] + ' in ' + (scores.length === 2 ? 'both' : 'all ' + word(scores.length)) + ' sets' : scores.slice(0, -1).join(', ') + ' and ' + scores[scores.length - 1]) + '.'
+          add('bigwin', m.margin, { ...base, title: 'Won A Match By ' + m.margin + ' Points',
+            text: m.W + '–' + m.L + ' over ' + opp + ' at ' + at + ', ' + (same ? scores[0] + ' in ' + (scores.length === 2 ? 'both' : 'all ' + word(scores.length)) + ' sets' : scores.slice(0, -1).join(', ') + ' and ' + scores[scores.length - 1]) + '.'
               + (shut ? ' They never scored, and it took only ' + word(m.n) + ' battles.' : ' It took ' + word(m.n) + ' battles.') + (m.xtremes >= 2 ? ' ' + Word(m.xtremes) + ' of your wins were Xtremes.' : '') });
         }
-        beaten.set(m.opp, (beaten.get(m.opp) || 0) + 1);
-        const gap = S.regular(m.opp) ? S.winRate(m.opp) - S.winRate(p.key) : 0;
-        if (gap >= UPSET_GAP) add('upset', gap, { ...base, upset: true, title: 'Upset Over ' + opp,
-          text: 'You won ' + m.W + '–' + m.L + ' at ' + at + '. ' + (S.top25(m.opp) ? 'They have one of the top 25% battle win rates in the league' : 'Their battle win rate') + (S.top25(m.opp) ? ', ' : ' is ') + Math.round(gap * 100) + ' points above yours.' });
-        const prev = last.get(m.opp);
-        if (prev && prev.res === 'L') {
-          paid.push(m.opp);
-          add('payback', 0, { ...base, title: 'Payback Against ' + opp, text: 'They won your last meeting' + (prev.event === m.event ? ' earlier that day' : ', at ' + S.short(prev.event)) + '. You won the rematch ' + m.W + '–' + m.L + ' at ' + at + '.' });
-        }
       }
-      if (m.res) last.set(m.opp, m);
-    });
-    out.forEach((x) => {
-      if (x.kind === 'upset' && beaten.get(x.opp) > 1) x.text += ' You beat them ' + (beaten.get(x.opp) === 2 ? 'twice' : word(beaten.get(x.opp)) + ' times') + ' this season.';
-      if (x.kind === 'payback') { const n = new Set(paid).size; x.size = n; if (n > 1) x.text += ' You got even with ' + word(n) + ' players this season.'; }
     });
     const run = p.bestMRun;
     if (run.length >= 3) {
@@ -229,8 +214,7 @@
     const regular = (k) => !!pl.get(k) && pl.get(k).events.size >= opts.minEvents;
     const pool = [...pl.keys()].filter((k) => regular(k) && F.has(k));
     const rate = (k) => (pl.get(k) && pl.get(k).values.battles) || 0;
-    const byRate = pool.slice().sort((a, b) => rate(b) - rate(a)), top25 = new Set(byRate.slice(0, Math.floor(pool.length * 0.25)));
-    const S = { short: opts.short, name: (k) => (pl.get(k) ? pl.get(k).name : k), winRate: rate, regular, top25: (k) => top25.has(k), place: opts.place,
+    const S = { short: opts.short, name: (k) => (pl.get(k) ? pl.get(k).name : k), winRate: rate, regular, place: opts.place,
       record: (e, k) => { const x = pl.get(k) && pl.get(k).events.get(e); return x ? { W: x.matchW, L: x.matchL } : null; } };
     const extra = new Map();
     pool.forEach((k) => {
@@ -404,15 +388,14 @@
   }
 
   // What the percentage beside a highlight means: "3% of players made a comeback this big".
-  const DID = { comeback: 'made a comeback this big', upset: 'pulled off an upset this big', streak: 'won this many matches in a row', bigwin: 'won a match by this much', marathon: 'won a set this long',
-    xtremes: 'hit this many Xtremes in a match', bestday: 'had a day this good', payback: 'got even with this many players' };
-  const did = (x) => (x.kind === 'payback' && x.size < 2 ? 'got even with someone who beat them' : DID[x.kind]);
+  const DID = { comeback: 'made a comeback this big', streak: 'won this many matches in a row', bigwin: 'won a match by this much', marathon: 'won a set this long',
+    xtremes: 'hit this many Xtremes in a match', bestday: 'had a day this good' };
   function highlights(R, o) {
     const h = R.moments, pc = (x) => Math.max(1, Math.round(x.share * 100)) + '%';
-    if (!h.length) return page(o, 6, 'Season Highlights', 'Your rarest moments', body('No highlights yet. They start with a comeback, an upset or a win streak.', 19, W0));
+    if (!h.length) return page(o, 6, 'Season Highlights', 'Your rarest moments', body('No highlights yet. They start with a comeback, a big win or a win streak.', 19, W0));
     return page(o, 6, 'Season Highlights', h.length === 1 ? 'Your rarest moment' : 'Your ' + word(h.length) + ' rarest moments',
-      `<div style="${BAND}; padding: 26px 28px 28px">${lab((h[0].share <= 0.25 ? 'Only ' : '') + pc(h[0]) + ' of players ' + did(h[0]), 20, GO, 'letter-spacing: 0.5px')}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
-      + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('of players ' + did(x), 16, GO, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`);
+      `<div style="${BAND}; padding: 26px 28px 28px">${lab((h[0].share <= 0.25 ? 'Only ' : '') + pc(h[0]) + ' of players ' + DID[h[0].kind], 20, GO, 'letter-spacing: 0.5px')}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
+      + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('of players ' + DID[x.kind], 16, GO, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`);
   }
 
   const GROUPS = [['Clutch', { comeback: 'Sets won from 2+ down', brink: 'Sets won from 0–3 and a set down', iceCold: 'Won of sets that ended 4–3', decider: 'Won of three-set matches' }],
