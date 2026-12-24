@@ -450,36 +450,26 @@
       + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('of players ' + KINDS[x.kind][1], 16, GO, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`);
   }
 
-  const GROUPS = [['Clutch', { comeback: 'Sets won from 2+ down', brink: 'Sets won from 0–3 and a set down', iceCold: 'Won of sets that ended 4–3', decider: 'Won of three-set matches' }],
-    ['Finishes', { xtreme: 'Of your wins were Xtremes', over: 'Of your wins were Overs', burst: 'Of your wins were Bursts', spin: 'Of your wins were Spins' }],
-    ['Hot streaks', { unstoppable: 'Battle wins in a row', onFire: 'Match wins in a row', flawless: 'Matches won without giving up a point' }],
-    ['Rivals', { giant: 'Players beaten from the top 25%', social: 'Different opponents beaten', revenge: 'Players beaten after losing to them' }],
-    ['Decks', { loyalist: 'Matches with the same deck', mad: 'Different combos used', oneOfOne: 'Battles with combos only you used' }],
-    ['Season', { topFinish: 'Best place at an event', century: 'Battle wins', iron: 'Events entered' }]];
-  const RATES = ['iceCold', 'decider', 'xtreme', 'over', 'burst', 'spin'];
-  const MEDAL = { gold: ['Gold', '#F2C14E', '#F2C14E'], silver: ['Silver', '#C9D2EE', '#C9D2EE'], bronze: ['Bronze', '#C98A5A', '#DDA173'] };
+  const MEDAL = { gold: ['Gold', '#F2C14E'], silver: ['Silver', '#C9D2EE'], bronze: ['Bronze', '#DDA173'] };
+  const CUP = 'M14 6h20v5h7v6c0 6-4 10-9 11-2 3-4 4-6 5v5h7v5H15v-5h7v-5c-2-1-4-2-6-5-5-1-9-5-9-11v-6h7zM11 15v2c0 3 1 5 3 6v-8zM37 15h-3v8c2-1 3-3 3-6z';
+  const STAR = 'M24 4l6 13 14 2-10 10 2 14-12-7-12 7 2-14L4 19l14-2z';
 
-  // The lowest value that still earns a medal, worked out from the medals the players were given.
-  function cutoff(Z, key, medal) {
-    const rank = ['gold', 'silver', 'bronze'], ok = Z.pool.map((k) => Z.stats.players.get(k)).filter((p) => p.badges.some((b) => b.key === key && rank.indexOf(b.medal) <= rank.indexOf(medal))).map((p) => p.badgeValues[key]);
-    return key === 'topFinish' ? Math.max(...ok) : Math.min(...ok);
-  }
   function badges(R, o) {
-    const show = (k, v) => (RATES.includes(k) ? pct0(v) : k === 'topFinish' ? place(v) : String(v)), all = [];
-    const medal = (c, v) => `<div style="flex: none; width: 68px; height: 68px; clip-path: polygon(50% 0, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%); background: ${c}; display: flex; align-items: center; justify-content: center; ${BC}; font-weight: 800; font-size: ${v.length < 3 ? 27 : v.length < 4 ? 22 : 19}px; line-height: 1; color: ${BG}">${esc(v)}</div>`;
-    const rows = GROUPS.map(([name, what]) => {
-      const got = R.p.badges.filter((b) => what[b.key]).slice(0, 3);   // already in order: best medal, then best standing
-      if (!got.length) return '';
-      return `<div style="border-top: 1px solid rgba(169,177,214,0.25); padding-top: 11px; height: 122px; box-sizing: border-box">${lab(name, 16, GO, 'margin-bottom: 5px')}<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px">${got.map((b) => {
-        all.push(b.medal);
-        const [word_, fill, ink] = MEDAL[b.medal], c = cutoff(o.Z, b.key, b.medal);
-        return `<div style="display: flex; gap: 11px; align-items: center">${medal(fill, show(b.key, R.p.badgeValues[b.key]))}<div style="min-width: 0">${big(b.name, 21, W0, '', 'div', true)}${body(what[b.key], 13, MU, 'margin-top: 4px; line-height: 1.3')}${lab(word_ + ': ' + (b.key === 'topFinish' ? place(c) + (c === 1 ? '' : ' or better') : show(b.key, c) + '+'), 16, ink, 'margin-top: 5px; letter-spacing: 0.2px')}</div></div>`;
-      }).join('')}</div></div>`;
-    }).join('');
-    const n = (m) => all.filter((x) => x === m).length, kick = ['gold', 'silver', 'bronze'].filter(n).map((m) => n(m) + ' ' + m).join(', ');
-    return page(o, 7, 'Badges', kick || 'Your season medals',
-      (rows ? `<div style="display: flex; flex-direction: column; gap: 4px">${rows}</div>` : body('No medals this season. They start at the top 50% of players in a stat.', 19, W0))
-      + body('Your best three in each group. Gold is the top 15% of players this season, silver the top 30%, bronze the top 50%. The Finishes badges leave out wins by Own Finish.', 13));
+    const of = (kind) => R.p.badges.filter((b) => b.kind === kind), cap1 = (t) => t.replace(/^./, (c) => c.toUpperCase());
+    const icon = (d) => `<svg aria-hidden="true" width="52" height="52" viewBox="0 0 48 48" style="flex: none"><path fill="${GO}" fill-rule="evenodd" d="${d}"></path></svg>`;
+    const hex = (c, v) => `<div style="flex: none; width: 62px; height: 62px; clip-path: polygon(50% 0, 95% 25%, 95% 75%, 50% 100%, 5% 75%, 5% 25%); background: ${c}; display: flex; align-items: center; justify-content: center; ${BC}; font-weight: 800; font-size: ${v.length < 3 ? 27 : 22}px; line-height: 1; color: ${BG}">${esc(v)}</div>`;
+    // The number is already in the medal, so its line starts after it. An award's second line is only needed when it finishes the sentence.
+    const says = (b) => { const t = b.line1.replace(/^\d+ /, ''); return b.kind === 'medal' ? cap1((t.toLowerCase() === b.name.toLowerCase() ? '' : t + ' ') + b.line2) : b.kind === 'award' && b.key !== 'upset' ? b.line1 : b.line1 + ' ' + b.line2; };
+    const item = (pic, b, last, ink) => `<div style="display: flex; gap: 11px; align-items: center; min-width: 0">${pic}<div style="min-width: 0; flex: 1 1 0">${big(b.name, 21, W0, '', 'div', true)}${body(says(b), 13, MU, 'margin-top: 4px; line-height: 1.3')}${last ? lab(last, 15, ink, 'margin-top: 4px; letter-spacing: 0.2px', true) : ''}</div></div>`;
+    const group = (title, items) => (items.length ? `<div style="border-top: 1px solid rgba(169,177,214,0.25); padding-top: 11px">${lab(title, 16, GO, 'margin-bottom: 10px')}<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 14px">${items.join('')}</div></div>` : '');
+    const awards = of('award'), feats = of('feat'), medals = of('medal'), n = (m) => medals.filter((b) => b.medal === m).length;
+    const rare = (b) => { const x = Math.max(1, Math.round(b.share * 100)); return (x <= 25 ? 'Only ' : '') + x + '% of players have it'; };
+    const kick = [awards.length ? many(awards.length, 'award') : '', feats.length ? many(feats.length, 'feat') : ''].concat(['gold', 'silver', 'bronze'].filter(n).map((m) => n(m) + ' ' + m)).filter(Boolean).join(', ');
+    const style = R.p.style ? `<div style="${BAND}; padding: 16px 20px 18px">${lab('Your play style', 14)}${big(R.p.style[0], 42, W0, 'margin-top: 6px')}${body(R.p.style[1], 16, MU, 'margin-top: 5px')}</div>` : '';
+    return page(o, 7, 'Badges', kick || 'Your season badges', style
+      + group('Season awards', awards.map((b) => item(icon(CUP), b, b.tied ? 'Shared award' : 'Best in the league', GO)))
+      + group('Feats', feats.map((b) => item(icon(STAR), b, rare(b), GO)))
+      + group('Medals', medals.map((b) => item(hex(MEDAL[b.medal][1], String(b.value)), b, MEDAL[b.medal][0] + (b.next ? '. ' + (b.medal === 'silver' ? 'Gold' : 'Silver') + ' at ' + b.next : ''), MEDAL[b.medal][1]))));
   }
 
   const PAGES = [overview, played, league, versus, rivals, highlights, badges];

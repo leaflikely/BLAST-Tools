@@ -20,7 +20,7 @@
   <script src="cards/cards.js?v=7"></script>
   <script src="cards/card-art.js?v=2"></script>
   <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
-  <script src="season/season-report.js?v=6"></script>
+  <script src="season/season-report.js?v=7"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
        SHELL STYLES — global to the app shell only (header, nav, data panel).
@@ -18194,43 +18194,59 @@ function cd_seasonStats(rows, eventNames, links) {
   return { players, poolSize: pool.length };
 }
 
-// BADGES (from the season report design; Leaf renamed its Spin badge "Spin Master" so the play style can be called Survivor).
-// Each badge is one stat everyone in the pool is counted in. Medal = where the player stands: gold top 15%, silver top 30%,
-// bronze top 50%. A value of 0 never earns a badge. Rates only count after enough tries (CD_BADGE_MIN).
-// [key, name, line under the name, what it means, lower is better]
-const CD_BADGES = [
-  ['comeback', 'Comeback Kid', v => v + (v === 1 ? ' set won' : ' sets won'), 'from 2+ points down'],
-  ['brink', 'Back From The Brink', v => v + (v === 1 ? ' set won' : ' sets won'), 'from 0–3, already a set down'],
-  ['iceCold', 'Ice Cold', v => cd_pct(v) + ' won', 'of sets that ended 4–3'],
-  ['decider', 'Decider', v => cd_pct(v) + ' won', 'of three-set matches'],
-  ['xtreme', 'Xtreme Machine', v => cd_pct(v) + ' of wins', 'were Xtreme finishes'],
-  ['over', 'Over Lord', v => cd_pct(v) + ' of wins', 'were Over finishes'],
-  ['burst', 'Demolisher', v => cd_pct(v) + ' of wins', 'were Burst finishes'],
-  ['spin', 'Spin Master', v => cd_pct(v) + ' of wins', 'were Spin finishes'],
-  ['unstoppable', 'Unstoppable', v => v + ' battle wins', 'in a row'],
-  ['onFire', 'On Fire', v => v + ' match wins', 'in a row'],
-  ['flawless', 'Flawless', v => v + (v === 1 ? ' match won' : ' matches won'), 'without giving up a point'],
-  ['giant', 'Giant Slayer', v => v + (v === 1 ? ' player beaten' : ' players beaten'), 'from the top 25%'],
-  ['social', 'Social Blader', v => v + ' opponents beaten', 'every one a different player'],
-  ['revenge', 'Revenge', v => v + (v === 1 ? ' player beaten' : ' players beaten'), 'after losing to them'],
-  ['loyalist', 'Loyalist', v => v + ' matches', 'with the same deck'],
-  ['mad', 'Mad Scientist', v => v + ' combos', 'used this season'],
-  ['oneOfOne', 'One Of One', v => v + ' battles', 'with combos only they used'],
-  ['topFinish', 'Top Finish', v => cd_place(v) + ' place', 'best finish this season', true],
-  ['century', 'Century', v => v + ' battle wins', 'this season'],
-  ['iron', 'Iron Blader', v => v + ' events', 'entered this season']
+// BADGES (Leaf, 2026-12-24). Three kinds, counted for players with CD_MIN_EVENTS+ of the season's events:
+//   Awards: the season's leader in one stat. Players who tie share it.
+//   Feats:  done once and earned for good, whatever anyone else did.
+//   Medals: bronze, silver and gold at fixed numbers. Leaf chose every cutoff below; do not change them without asking.
+const cd_n = (n, one, more) => n + ' ' + (n === 1 ? one : more || one + 's');
+// [key in badgeValues, name, line under the name, what it means]
+const CD_AWARDS = [
+  ['xtremes', 'Xtreme King', v => cd_n(v, 'Xtreme finish', 'Xtreme finishes'), 'most this season'],
+  ['battles', 'Iron Blader', v => cd_n(v, 'battle') + ' played', 'most this season'],
+  ['onFire', 'Longest Match Streak', v => cd_n(v, 'match win') + ' in a row', 'most this season'],
+  ['comeback', 'Comeback Player', v => cd_n(v, 'set') + ' won from 2+ down', 'most this season'],
+  ['upset', 'Upset of the Season', v => 'Beat a player ' + Math.round(v * 100) + ' points', 'higher in battle win %']
 ];
-const CD_BADGE_MIN = { wire: 3, decider: 2, finishes: 30 };   // 4–3 sets, three-set matches, battle wins by Spin/Over/Burst/Xtreme
+// [key, name, line, what it means, has it been earned?]
+const CD_FEATS = [
+  ['ultimate', 'Ultimate Comeback', () => 'Won the match', 'from a set and 0–3 down', v => v >= 1],
+  ['turnaround', 'Turnaround', v => cd_n(v, 'set') + ' won', 'from 0–3 down', v => v >= 1],
+  ['giant', 'Giant Slayer', v => cd_n(v, 'player') + ' beaten', 'from the top 10%', v => v >= 1],
+  ['bestPlace', 'Podium Resident', v => cd_place(v) + ' place', 'best finish this season', v => v !== null && v <= 3],
+  ['flawless', 'Flawless', v => cd_n(v, 'match', 'matches') + ' won', 'without giving up a point', v => v >= 1],
+  ['revenge', 'Revenge', v => cd_n(v, 'player') + ' beaten', 'after losing to them', v => v >= 1]
+];
+const CD_GIANT_TOP = 10;   // Giant Slayer: beat someone whose matches-won "Top %" is this or better
+// [key, name, line, what it means, [bronze, silver, gold]]
+const CD_MEDALS = [
+  ['xtremeDay', 'Xtreme Machine', v => cd_n(v, 'Xtreme finish', 'Xtreme finishes'), 'in one event', [5, 7, 9]],
+  ['onFire', 'On Fire', v => cd_n(v, 'match win'), 'in a row', [3, 5, 7]],
+  ['unstoppable', 'Battle Streak', v => cd_n(v, 'battle win'), 'in a row', [6, 8, 11]],
+  ['closeCall', 'Close Call', v => cd_n(v, 'set'), 'won 4–3', [5, 9, 12]],
+  ['battleWins', 'Battle Wins', v => cd_n(v, 'battle'), 'won this season', [50, 100, 190]],
+  ['matchWins', 'Match Wins', v => cd_n(v, 'match', 'matches'), 'won this season', [10, 15, 25]],
+  ['xtremes', 'Xtreme Finishes', v => cd_n(v, 'Xtreme finish', 'Xtreme finishes'), 'this season', [10, 15, 25]],
+  ['opponents', 'Different Opponents', v => cd_n(v, 'opponent'), 'faced this season', [15, 25, 35]],
+  ['events', 'Events Played', v => cd_n(v, 'event'), 'this season', [3, 5, 7]]
+];
+const CD_LEVELS = ['bronze', 'silver', 'gold'];
 const CD_MEDAL_INK = { gold: '#A87A14', silver: '#6E7781', bronze: '#9A5A2B' };   // medal colors dark enough to read on the paper label
-// Play styles (Leaf, 2026-12-22): share of a player's Spin/Over/Burst/Xtreme battle wins that were Spin finishes.
-// Players with 3+ events and at least CD_BADGE_MIN.finishes such wins are ranked by it and split into thirds.
-const CD_STYLES = { high: ['SURVIVOR', 'Last One Standing'], mid: ['TACTICIAN', 'Balanced Blader'], low: ['COMBO KILLER', 'Heavy Aggression'] };
+// Play style titles (Leaf, 2026-12-23). Every player with CD_MIN_EVENTS+ events and at least CD_STYLE_MIN counted wins is ranked against
+// the others on all five measures (cd_styles), and gets the title where they rank highest. That spreads the titles about evenly.
+const CD_STYLE_MIN = 30;   // battle wins by Spin, Over, Burst or Xtreme
+const CD_STYLES = {
+  spin: ['SURVIVOR', 'Last One Standing'],            // highest share of Spin finishes
+  aggro: ['COMBO KILLER', 'Heavy Aggression'],        // highest share of Over, Burst and Xtreme finishes
+  middle: ['TACTICIAN', 'Balanced Blader'],           // closest to the middle player between those two
+  loyal: ['LOYALIST', 'True To One Deck'],            // same deck in the largest share of their matches
+  mad: ['MAD SCIENTIST', 'Always Experimenting']      // most different combos per event
+};
 const CD_FINISH = { 'Xtreme Finish': 'xtreme', 'Over Finish': 'over', 'Burst Finish': 'burst', 'Spin Finish': 'spin' };
 
 function cd_badgeStats(byEvent, players, pool, links) {
   const raw = new Map();
-  players.forEach((p, low) => raw.set(low, { comeback: 0, brink: 0, wireW: 0, wireN: 0, decW: 0, decN: 0, fin: { xtreme: 0, over: 0, burst: 0, spin: 0 },
-    run: 0, unstoppable: 0, mRun: 0, onFire: 0, flawless: 0, beaten: new Set(), lostTo: new Set(), revenge: new Set(), decks: new Map() }));
+  players.forEach((p, low) => raw.set(low, { comeback: 0, closeCall: 0, fin: { xtreme: 0, over: 0, burst: 0, spin: 0 },
+    xDays: new Map(), turnaround: 0, ultimate: 0, upset: 0, faced: new Set(), run: 0, unstoppable: 0, mRun: 0, onFire: 0, flawless: 0, beaten: new Set(), lostTo: new Set(), revenge: new Set(), decks: new Map() }));
   // Every counted battle, oldest first, so streaks carry across events (the same battles cd_seasonStats counts).
   const all = [];
   byEvent.forEach((evRows, event) => {
@@ -18240,7 +18256,7 @@ function cd_badgeStats(byEvent, players, pool, links) {
       if ((ft === 'LER Strike' || ft === 'Launch Error') && parseInt(r.Points || '0', 10) === 0) return;
       const low = [cd_low(r.P1), cd_low(r.P2)], win = low.indexOf(cd_low(r.Winner));
       if (!low[0] || !low[1] || win < 0) return;
-      all.push({ r, ft, low, win, ts: Date.parse(r.Timestamp) || 0, match: event + '|||' + rg_getMatchKey(r, keys), set: parseInt(r.Set || '0', 10) });
+      all.push({ r, event, ft, low, win, ts: Date.parse(r.Timestamp) || 0, match: event + '|||' + rg_getMatchKey(r, keys), set: parseInt(r.Set || '0', 10) });
     });
   });
   all.sort((a, b) => a.ts - b.ts);
@@ -18249,25 +18265,27 @@ function cd_badgeStats(byEvent, players, pool, links) {
     const w = b.low[b.win], l = b.low[1 - b.win], W = raw.get(w), L = raw.get(l);
     W.run++; W.unstoppable = Math.max(W.unstoppable, W.run); L.run = 0;
     if (CD_FINISH[b.ft]) W.fin[CD_FINISH[b.ft]]++;
+    if (b.ft === 'Xtreme Finish') W.xDays.set(b.event, (W.xDays.get(b.event) || 0) + 1);
+    W.faced.add(l); L.faced.add(w);
     let m = matches.get(b.match);
-    if (!m) matches.set(b.match, m = { low: b.low, first: b.ts, sets: new Map(), done: [], pts: { [b.low[0]]: 0, [b.low[1]]: 0 }, combos: { [b.low[0]]: new Set(), [b.low[1]]: new Set() } });
+    if (!m) matches.set(b.match, m = { low: b.low, first: b.ts, sets: new Map(), done: [], back: new Set(), pts: { [b.low[0]]: 0, [b.low[1]]: 0 }, combos: { [b.low[0]]: new Set(), [b.low[1]]: new Set() } });
     if (!(w in m.pts) || !(l in m.pts)) return;
     b.low.forEach((who, i) => { const c = ((i === b.win && b.r.WinnerCombo) || (i ? b.r.P2Combo : b.r.P1Combo) || '').trim(); if (c) m.combos[who].add(c); });
     let st = m.sets.get(b.set);
     if (!st) {
-      const before = {};   // sets won minus sets lost when this set starts
-      m.low.forEach(x => { before[x] = m.done.filter(d => d === x).length - m.done.filter(d => d !== x).length; });
-      m.sets.set(b.set, st = { score: { [m.low[0]]: 0, [m.low[1]]: 0 }, worst: { [m.low[0]]: 0, [m.low[1]]: 0 }, brink: {}, before, over: false });
+      m.sets.set(b.set, st = { score: { [m.low[0]]: 0, [m.low[1]]: 0 }, worst: { [m.low[0]]: 0, [m.low[1]]: 0 }, brink: {}, over: false });
     }
     if (st.over) return;
     const pts = rg_finishPtsR(b.r);
     st.score[w] += pts; m.pts[w] += pts;
     m.low.forEach(x => { const o = x === m.low[0] ? m.low[1] : m.low[0]; st.worst[x] = Math.min(st.worst[x], st.score[x] - st.score[o]); if (st.score[x] === 0 && st.score[o] >= 3) st.brink[x] = true; });
     if (st.score[w] >= 4) {
-      st.over = true; m.done.push(w);
+      st.over = true;
       if (st.worst[w] <= -2) W.comeback++;
-      if (st.brink[w] && st.before[w] < 0) W.brink++;
-      if (st.score[l] === 3) { W.wireN++; W.wireW++; L.wireN++; }
+      if (st.brink[w]) W.turnaround++;
+      if (st.brink[w] && m.done.length === 1 && m.done[0] === l) m.back.add(w);   // lost set 1, then won set 2 from 0–3
+      if (st.score[l] === 3) W.closeCall++;
+      m.done.push(w);
     }
   });
   [...matches.values()].sort((a, b) => a.first - b.first).forEach(m => {
@@ -18275,50 +18293,57 @@ function cd_badgeStats(byEvent, players, pool, links) {
     m.low.forEach(x => { const k = [...m.combos[x]].sort().join(' + '); if (k) { const R = raw.get(x); R.decks.set(k, (R.decks.get(k) || 0) + 1); } });
     if (wa === wb) return;
     const w = wa > wb ? a : b, l = w === a ? b : a, W = raw.get(w), L = raw.get(l);
-    if (wa + wb === 3) { W.decN++; W.decW++; L.decN++; }
+    if (m.back.has(w)) W.ultimate++;
+    const pw = players.get(w), pl = players.get(l);
+    if (pw.events.size >= CD_MIN_EVENTS && pl.events.size >= CD_MIN_EVENTS) W.upset = Math.max(W.upset, pl.values.battles - pw.values.battles);
     W.mRun++; W.onFire = Math.max(W.onFire, W.mRun); L.mRun = 0;
     if (m.pts[l] === 0) W.flawless++;
     if (W.lostTo.has(l)) W.revenge.add(l);
     W.beaten.add(l); L.lostTo.add(w);
   });
-  const users = new Map();
-  players.forEach((p, low) => p.combos.forEach((c, name) => { if (!users.has(name)) users.set(name, new Set()); users.get(name).add(low); }));
   players.forEach((p, low) => {
     const R = raw.get(low), wins = R.fin.xtreme + R.fin.over + R.fin.burst + R.fin.spin;
     const places = [...p.events.keys()].map(e => cd_finish(e, low, links)).filter(f => !f.missing).map(f => f.place);
-    const share = k => wins >= CD_BADGE_MIN.finishes ? R.fin[k] / wins : null;
-    p.spinShare = share('spin');
+    const decks = [...R.decks.values()], matchesWithDeck = decks.reduce((a, b) => a + b, 0);
     p.badgeValues = {
-      comeback: R.comeback, brink: R.brink, iceCold: R.wireN >= CD_BADGE_MIN.wire ? R.wireW / R.wireN : null, decider: R.decN >= CD_BADGE_MIN.decider ? R.decW / R.decN : null,
-      xtreme: share('xtreme'), over: share('over'), burst: share('burst'), spin: share('spin'),
-      unstoppable: R.unstoppable, onFire: R.onFire, flawless: R.flawless,
-      giant: [...R.beaten].filter(o => { const q = players.get(o); return q && q.top && q.top.matches !== undefined && q.top.matches <= 25; }).length,
-      social: R.beaten.size, revenge: R.revenge.size, loyalist: Math.max(0, ...R.decks.values()), mad: p.combos.size,
-      oneOfOne: [...p.combos.entries()].filter(([name]) => users.get(name).size === 1).reduce((n, [, c]) => n + c.w + c.l, 0),
-      topFinish: places.length ? Math.min(...places) : null, century: p.w, iron: p.events.size
+      xtremes: R.fin.xtreme, battles: p.w + p.l, onFire: R.onFire, unstoppable: R.unstoppable, comeback: R.comeback, upset: R.upset,
+      ultimate: R.ultimate, turnaround: R.turnaround, flawless: R.flawless, revenge: R.revenge.size, bestPlace: places.length ? Math.min(...places) : null,
+      giant: [...R.beaten].filter(o => { const q = players.get(o); return q && q.top && q.top.matches !== undefined && q.top.matches <= CD_GIANT_TOP; }).length,
+      xtremeDay: Math.max(0, ...R.xDays.values()), closeCall: R.closeCall, battleWins: p.w, matchWins: p.matchW, opponents: R.faced.size, events: p.events.size
     };
-  });
-  // Medals: where each player stands among the pool.
-  const rank = { gold: 0, silver: 1, bronze: 2 };
-  players.forEach(p => {
     p.badges = [];
-    if (p.events.size < CD_MIN_EVENTS) return;
-    CD_BADGES.forEach(([key, name, line1, line2, lowWins], order) => {
-      const v = p.badgeValues[key];
-      if (v === null || v === undefined || v <= 0) return;
-      const all = pool.filter(q => q.badgeValues[key] !== null && q.badgeValues[key] !== undefined);
-      // standing = share of the pool at or above this value, so a value many players share (5 events each, say) is no medal
-      const atOrAbove = all.filter(q => (lowWins ? q.badgeValues[key] <= v + 1e-9 : q.badgeValues[key] >= v - 1e-9)).length;
-      const top = Math.max(1, Math.ceil(atOrAbove / all.length * 100));
-      const medal = top <= 15 ? 'gold' : top <= 30 ? 'silver' : top <= 50 ? 'bronze' : '';
-      if (medal) p.badges.push({ key, name, medal, top, order, line1: line1(v), line2 });
-    });
-    p.badges.sort((a, b) => rank[a.medal] - rank[b.medal] || a.top - b.top || a.order - b.order);
+    p.style = null;
+    p.styleParts = wins >= CD_STYLE_MIN && matchesWithDeck ? { spin: R.fin.spin / wins, aggro: 1 - R.fin.spin / wins, loyal: Math.max(...decks) / matchesWithDeck, mad: p.combos.size / p.events.size } : null;
   });
-  // Play style thirds. Players outside the ranked group are measured against the same cutoffs.
-  const ranked = pool.filter(q => q.spinShare !== null).map(q => q.spinShare).sort((a, b) => b - a), n = ranked.length;
-  const hi = n >= 3 ? ranked[Math.ceil(n / 3) - 1] : null, lo = n >= 3 ? ranked[Math.floor(2 * n / 3)] : null;
-  players.forEach(p => { p.style = p.spinShare === null || hi === null ? null : p.spinShare >= hi ? CD_STYLES.high : p.spinShare <= lo ? CD_STYLES.low : CD_STYLES.mid; });
+  // share = part of the pool that has it (for a medal: at that level or better). order: awards first, then the rarest feats, then the best medals.
+  const N = pool.length, val = (p, key) => p.badgeValues[key];
+  CD_AWARDS.forEach(([key, name, line1, line2]) => {
+    const best = Math.max(0, ...pool.map(p => val(p, key))), won = pool.filter(p => best > 0 && val(p, key) >= best - 1e-9);
+    won.forEach(p => p.badges.push({ kind: 'award', key, name, share: won.length / N, tied: won.length > 1, line1: line1(best), line2: won.length > 1 && line2 === 'most this season' ? 'tied for the most' : line2 }));
+  });
+  CD_FEATS.forEach(([key, name, line1, line2, earned]) => {
+    const got = pool.filter(p => earned(val(p, key)));
+    got.forEach(p => p.badges.push({ kind: 'feat', key, name, share: got.length / N, line1: line1(val(p, key)), line2 }));
+  });
+  CD_MEDALS.forEach(([key, name, line1, line2, cuts]) => pool.forEach(p => {
+    const v = val(p, key), at = cuts.filter(c => v >= c).length;
+    if (at) p.badges.push({ kind: 'medal', key, name, medal: CD_LEVELS[at - 1], level: at, value: v, cut: cuts[at - 1], next: at < 3 ? cuts[at] : null, share: pool.filter(q => val(q, key) >= cuts[at - 1]).length / N, line1: line1(v), line2 });
+  }));
+  const kinds = ['award', 'feat', 'medal'];
+  pool.forEach(p => p.badges.sort((a, b) => kinds.indexOf(a.kind) - kinds.indexOf(b.kind) || (b.level || 0) - (a.level || 0) || a.share - b.share));   // equal ones stay in list order
+  cd_styles(pool.filter(p => p.styleParts));
+}
+
+// Gives each ranked player the title where they stand highest among the others. Ties count as half.
+function cd_styles(ranked) {
+  if (ranked.length < 3) return;
+  const spins = ranked.map(p => p.styleParts.spin).sort((a, b) => a - b), middle = spins[spins.length >> 1];
+  ranked.forEach(p => { p.styleParts.middle = -Math.abs(p.styleParts.spin - middle); });
+  const at = (p, k) => { const v = p.styleParts[k]; return ranked.filter(q => q.styleParts[k] < v).length + ranked.filter(q => q.styleParts[k] === v).length / 2; };
+  ranked.forEach(p => {
+    const best = Object.keys(CD_STYLES).map(k => [k, at(p, k)]).reduce((a, b) => (b[1] > a[1] ? b : a));
+    p.style = CD_STYLES[best[0]];
+  });
 }
 
 // Final place at one event, from the saved Challonge record: { place, of } or { missing: 'why' }.
@@ -18364,7 +18389,7 @@ function cd_playerCards(p, season, events, links, pics, bg) {
   }
   const src = kind => { const i = parts.tiles.findIndex(t => t.kind === kind); return pics && i >= 0 ? pics.parts[i] : ''; };
   const best = stats && window.NCBLCards.pickBestStat(stats), bestStat = stats && stats.find(s => s.key === best);
-  // "Top %" shows only for the top 30% (Leaf, 2026-12-22). Without one, the label shows the best badge, or else the best stat on its own.
+  // "Top %" shows only for the top 30% (Leaf, 2026-12-22). Without one, the label shows an award, the rarest feat or the best medal, or else the best stat on its own.
   const shown = bestStat && bestStat.topPercent <= CD_TOP_CUTOFF, badge = !shown && p.badges && p.badges[0];
   if (stats) stats = stats.map(s => s.topPercent <= CD_TOP_CUTOFF ? s : { ...s, topPercent: null });
   const base = {
@@ -18376,7 +18401,7 @@ function cd_playerCards(p, season, events, links, pics, bg) {
   };
   return { base, parts, theme, topBlade, wins, comboBattles: combo ? combo.w + combo.l : 0,
     label: bestStat && (shown ? { big: bestStat.value, line1: CD_LINE1[best], line2: 'Top ' + bestStat.topPercent + '% in the league' }
-      : badge ? { isBadge: true, big: badge.name.toUpperCase(), color: CD_MEDAL_INK[badge.medal], line1: badge.line1, line2: badge.line2 }
+      : badge ? { isBadge: true, big: badge.name.toUpperCase(), color: badge.kind === 'feat' ? 'inherit' : CD_MEDAL_INK[badge.medal || 'gold'], line1: badge.line1, line2: badge.line2 }
       : { big: bestStat.value, line1: CD_LINE1[best], line2: '' }),
     missing: { front: all.concat(front), back: all.concat(back), winner: all.concat(winner) } };
 }
