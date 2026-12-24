@@ -403,13 +403,16 @@
       + body('Matches are wins first, then losses. Points +/– is set points scored minus set points given up.', 13));
   }
 
+  // What the percentage beside a highlight means: "3% of players made a comeback this big".
+  const DID = { comeback: 'made a comeback this big', upset: 'pulled off an upset this big', streak: 'won this many matches in a row', bigwin: 'won a match by this much', marathon: 'won a set this long',
+    xtremes: 'hit this many Xtremes in a match', bestday: 'had a day this good', payback: 'got even with this many players' };
+  const did = (x) => (x.kind === 'payback' && x.size < 2 ? 'got even with someone who beat them' : DID[x.kind]);
   function highlights(R, o) {
     const h = R.moments, pc = (x) => Math.max(1, Math.round(x.share * 100)) + '%';
     if (!h.length) return page(o, 6, 'Season Highlights', 'Your rarest moments', body('No highlights yet. They start with a comeback, an upset or a win streak.', 19, W0));
     return page(o, 6, 'Season Highlights', h.length === 1 ? 'Your rarest moment' : 'Your ' + word(h.length) + ' rarest moments',
-      `<div style="${BAND}; padding: 26px 28px 28px">${lab(pc(h[0]) + ' moment', 20)}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
-      + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('moment', 16, GO, 'margin-top: 3px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`
-      + body((/^(8|11%|18%)/.test(pc(h[0])) ? 'An ' : 'A ') + pc(h[0]) + ' moment is one that only ' + pc(h[0]) + ' of players matched this season.', 13));
+      `<div style="${BAND}; padding: 26px 28px 28px">${lab((h[0].share <= 0.25 ? 'Only ' : '') + pc(h[0]) + ' of players ' + did(h[0]), 20, GO, 'letter-spacing: 0.5px')}${big(h[0].title, 68, W0, 'margin-top: 12px', 'div', true)}${body(h[0].text, 19, W0, 'margin-top: 16px; max-width: 600px')}</div>`
+      + `<div style="display: flex; flex-direction: column">${h.slice(1).map((x, i) => `<div style="display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 20px; padding: 18px 0; ${i ? 'border-top: 1px solid rgba(169,177,214,0.18)' : ''}"><div>${big(pc(x), 38, GO)}${lab('of players ' + did(x), 16, GO, 'margin-top: 4px; letter-spacing: 0.3px')}</div><div style="min-width: 0">${big(x.title, 34, W0, '', 'div', true)}${body(x.text, 16, MU, 'margin-top: 8px')}</div></div>`).join('')}</div>`);
   }
 
   const GROUPS = [['Clutch', { comeback: 'Sets won from 2+ down', brink: 'Sets won from 0–3 and a set down', iceCold: 'Won of sets that ended 4–3', decider: 'Won of three-set matches' }],
