@@ -28,13 +28,18 @@
   },
   "elevate": {
    "name": "Elevate",
-   "key": "main",
-   "at": 1797101261383
+   "key": "site:wiki/elevate--9bf972b5.webp",
+   "at": 1798385863138
   },
   "sharkscale": {
    "name": "Shark Scale",
    "key": "main",
    "at": 1797100651825
+  },
+  "blast": {
+   "name": "Blast",
+   "key": "main",
+   "at": 1798385863138
   }
  }
 }
