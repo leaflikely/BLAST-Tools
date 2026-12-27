@@ -288,7 +288,7 @@
     const all = new Map(pool.map((k) => [k, moments(F.get(k), S)])), best = {};
     KIND_ORDER.forEach((kind) => { best[kind] = pool.map((k) => Math.max(0, ...all.get(k).filter((x) => x.kind === kind).map((x) => x.size))); });
     all.forEach((list) => list.forEach((x) => { x.share = best[x.kind].filter((b) => b >= x.size - 1e-9).length / pool.length; }));
-    return { stats, F, S, pool, standing, crowd: crowd(list, opts.side), moments: (k) => pickMoments(all.get(k)), events: opts.events, opts };
+    return { stats, F, S, pool, standing, crowd: crowd(list, opts.side), moments: (k, skip = []) => pickMoments(all.get(k).filter((x) => !skip.includes(x.kind))), events: opts.events, opts };
   }
 
   // Everything one player's pages say, worked out before anything is drawn.

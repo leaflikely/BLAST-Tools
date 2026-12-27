@@ -65,7 +65,8 @@
       out.match = played.sort((a, b) => (b.L > 0) - (a.L > 0) || b.behind - a.behind || (b.sets[0].won === false) - (a.sets[0].won === false) || b.n - a.n || b.ts - a.ts)[0] || null;
 
       // 8. The rarest moment, by the Season Report's highlight rules, leaving out the two kinds that have their own card.
-      const m = R.moments.filter((x) => x.kind !== 'comeback' && x.kind !== 'bestday')[0];
+      // Nothing may compare one event's results with another's ('leap'): Leaf finds that varies too much to be helpful.
+      const m = Z.moments(key, ['leap']).filter((x) => x.kind !== 'comeback' && x.kind !== 'bestday')[0];
       out.moment = m ? { title: m.title, text: m.text, share: m.share, means: tools.kinds[m.kind][1] } : null;
 
       // 9. Everyone they faced, and the rival (Season Report rule: most events, then closest record, then most battles).

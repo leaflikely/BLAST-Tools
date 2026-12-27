@@ -82,7 +82,7 @@
 
     const M = s.moment;
     if (M) add('moment', YEL, `${rings(80, 24, RED)}<h2 class="mid">${esc(M.title).replace(/\d+-[A-Z]\w+/g, '<span class="nb">$&</span>')}</h2><p class="lead2">${esc(M.text)}</p><div class="foot">${M.share <= 0.25 ? `<b class="giant">${count(99, Math.max(1, Math.round(M.share * 100)))}%</b><p class="big">of players ${esc(M.means)}.</p>` : '<p class="big">That one is yours to keep.</p>'}</div>`,
-      'The rarest moment by the same 27 highlight rules as the Season Report. Comebacks and best day are left out because they have their own cards. The percentage only shows at 25% or lower.');
+      'The rarest moment by the same highlight rules as the Season Report. Comebacks and best day are left out because they have their own cards, and improvement between events is never used. The percentage only shows at 25% or lower.');
 
     const v = P.rival, crowd = P.list.map((x) => x[0]).filter((n) => n !== v.name), tape = crowd.map((n) => `<span>${esc(n)}</span>`).join('');
     add('people', RED, `<div class="half"></div><h2>${P.list.length} bladers. One rival.</h2><span class="spin a">${pic(v.blade, lead(v.blade).kind)}</span><span class="spin b">${pic(v.theirs, lead(v.theirs).kind)}</span><div class="tape" aria-label="${esc(crowd.join(', '))}"><div>${tape}${tape}</div></div><b class="vs">VS</b><b class="nm a fit">${esc(s.name)}</b><b class="nm b fit">${esc(v.name)}</b><div class="foot"><p>${many(v.n, 'battle')} at ${many(v.ev, 'event')}. ${v.W === v.L ? `It stands at ${v.W}–${v.L}, so ${+o.year + 1} decides it.` : v.W > v.L ? `You lead ${v.W}–${v.L}.` : 'A rematch is due.'}</p></div>`,
