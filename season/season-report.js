@@ -509,5 +509,5 @@
   }
 
   const CSS = '.sr-t{border-collapse:separate;border-spacing:0}.sr-t tbody tr:last-child td,.sr-t tbody tr:last-child th{border-bottom:0}.sr-t th,.sr-t td{vertical-align:middle}';
-  root.NCBLSeason = { season, report, pages, pictures, fit, shortEvent, battles, facts, CSS };
+  root.NCBLSeason = { KINDS, season, report, pages, pictures, fit, shortEvent, battles, facts, CSS };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -20,7 +20,10 @@
   <script src="cards/cards.js?v=7"></script>
   <script src="cards/card-art.js?v=2"></script>
   <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
-  <script src="season/season-report.js?v=7"></script>
+  <script src="season/season-report.js?v=8"></script>
+  <!-- Wrapped tab: what each slide says (wrapped-story.js) and how it is drawn (wrapped-cards.js). -->
+  <script src="wrapped/wrapped-story.js?v=1"></script>
+  <script src="wrapped/wrapped-cards.js?v=1"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
        SHELL STYLES — global to the app shell only (header, nav, data panel).
@@ -2875,6 +2878,23 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-season .sr-event span{color:var(--muted);font-size:13px}
   #tool-season .sr-pages{display:flex;flex-direction:column;align-items:center;gap:28px;margin-top:24px;overflow-x:auto}
   #tool-season .sr-page{flex-shrink:0;border-radius:6px}
+  /* Wrapped tab (wr-). The slides themselves are styled in wrapped/wrapped-cards.js under .wr */
+  #tool-wrapped .wr-app{padding:24px 32px 48px}
+  #tool-wrapped .wr-app>h2{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:26px;letter-spacing:.5px}
+  #tool-wrapped .wr-note{color:var(--muted);font-size:14px;line-height:1.5;margin-top:6px;max-width:760px}
+  #tool-wrapped .wr-note.wr-bad{color:var(--danger)}
+  #tool-wrapped .wr-row{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin-top:16px}
+  #tool-wrapped .wr-field{display:flex;flex-direction:column;gap:6px;font-size:13px;color:var(--muted)}
+  #tool-wrapped .wr-input{background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 10px;font:500 14px 'Barlow',sans-serif;min-width:120px}
+  #tool-wrapped .wr-btn{background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:9px 14px;font:600 14px 'Barlow',sans-serif;cursor:pointer}
+  #tool-wrapped .wr-btn:hover,#tool-wrapped .wr-btn:focus-visible{border-color:var(--teal)}
+  #tool-wrapped .wr-btn:disabled{opacity:.5;cursor:default}
+  #tool-wrapped .wr-events{margin-top:16px;font-size:14px}
+  #tool-wrapped .wr-events summary{cursor:pointer;font-weight:600}
+  #tool-wrapped .wr-show{display:flex;flex-wrap:wrap;gap:28px;margin-top:20px}
+  #tool-wrapped .wr-stage{width:min(100%,400px);border-radius:14px}
+  #tool-wrapped .wr-side{flex:1 1 260px;max-width:460px}
+  #tool-wrapped .wr-side b{display:block;margin-top:20px;font-size:15px}
 
 </style>
 </head>
@@ -2900,6 +2920,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   <button class="shell-tab" data-tool="podium"><span class="shell-tab-icon">🏅</span> Podium</button>
   <button class="shell-tab" data-tool="cards"><span class="shell-tab-icon">🃏</span> Cards</button>
   <button class="shell-tab" data-tool="season"><span class="shell-tab-icon">📅</span> Season Report</button>
+  <button class="shell-tab" data-tool="wrapped"><span class="shell-tab-icon">🎁</span> Wrapped</button>
 </nav>
 
 <div class="shell-data-panel">
@@ -3678,6 +3699,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
 
   <div class="tool-view" id="tool-cards"><div id="cd-root"></div></div>
   <div class="tool-view" id="tool-season"><div id="sr-root"></div></div>
+  <div class="tool-view" id="tool-wrapped"><div id="wr-root"></div></div>
 </main>
 
 <script>
@@ -19008,6 +19030,205 @@ document.querySelector('.shell-tab[data-tool="season"]').addEventListener('click
   const css = document.createElement('style'); css.textContent = window.NCBLSeason.CSS; document.head.appendChild(css);
   sr_root = ReactDOM.createRoot(el);
   sr_root.render(<SrTab />);
+});
+</script>
+
+<script type="text/babel">
+// ═══════════════════════════════════════════════════════════════════════════
+// TOOL: WRAPPED (prefix wr_ / Wr / wr-)
+// A tap-through recap of one player's calendar year. wrapped/wrapped-story.js works out what each slide says and
+// wrapped/wrapped-cards.js draws them. The counting is the Season Report's (NCBLSeason) and the Cards tab's
+// (cd_seasonStats), run over every event of the year instead of one season.
+// ═══════════════════════════════════════════════════════════════════════════
+const WR_FONTS = 'https://fonts.googleapis.com/css2?family=Archivo:wght@100..900&family=Dela+Gothic+One&display=swap';
+const WR_CARDS_FILE = 'wrapped/wrapped-cards.js?v=1';
+const WR_COVER = 'wrapped/pegasus-blast.webp', WR_LOGO = 'parts/ncbl-logo.png';
+const WR_MIN_YEAR = 10;   // the tab opens on the newest year with this many events, so January still shows the year that just ended
+
+const wr_year = ms => ms ? new Date(ms).toLocaleDateString('en-US', { timeZone: 'America/Los_Angeles', year: 'numeric' }) : '';
+
+// The Cards tab's combo parts, with two repairs: words after a blade that has no ratchet belong to the bit ("Glory Valkyrie
+// Metal Taper"), and a CX blade the Podium's list does not know yet goes by its main piece ("Delta Peak Heavy" -> Delta).
+const WR_ONE_PIECE = ['Bullet Griffon', 'Cutter Shinobi', 'Rampart Aegis', 'Valor Bison', 'Glory Valkyrie', 'Hells Nether'];
+function wr_partsWith(idx) {
+  const cache = new Map();
+  const work = combo => {
+    const c = cd_parts(combo), whole = WR_ONE_PIECE.find(b => String(combo).startsWith(b + ' '));
+    if (whole) {
+      const bit = String(combo).slice(whole.length + 1).trim();
+      return { ...c, blade: whole, lead: whole, ratchet: '', bit, tiles: [{ name: whole, kind: 'blade' }, { name: bit, kind: 'bit' }] };
+    }
+    if (idx.parts[rg_normPart(c.lead)]) return c;
+    const main = c.lead.split(/\s+/).slice(0, 2).find(w => /^cx\/(Main|Metal)Blade/.test((idx.parts[rg_normPart(w)] || {}).main || ''));
+    return main ? { ...c, lead: main, tiles: c.tiles.map(t => t.name === c.lead ? { name: main, kind: 'main' } : t).filter(t => t.name) } : c;
+  };
+  return combo => { if (!cache.has(combo)) cache.set(combo, work(combo)); return cache.get(combo); };
+}
+
+// The slide fonts have to be in before the slides are measured. After 6 seconds it goes on without them.
+let wr_fontsP = null;
+function wr_fonts() {
+  if (!wr_fontsP) wr_fontsP = rg_withTimeout((async () => {
+    await new Promise(ok => { const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = WR_FONTS; l.onload = l.onerror = ok; document.head.appendChild(l); });
+    await Promise.all(['400 20px "Dela Gothic One"', '500 20px Archivo', '750 20px Archivo'].map(f => document.fonts.load(f).catch(() => null)));
+  })(), 6000);
+  return wr_fontsP;
+}
+
+// A picture as text, so a link works on any device. Small files go in as they are, bigger ones are shrunk first.
+async function wr_dataUrl(url, size) {
+  const blob = await (await fetch(url)).blob();
+  if (blob.size < 60000) return rg_blobToDataURL(blob);
+  const img = await createImageBitmap(blob), k = Math.min(1, size / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+  const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/webp', 0.86);   // a browser that can't write webp gives a png instead
+}
+
+// The slides as one web page that needs nothing else from the site. Every picture is stored once, and the slides point at it by number.
+async function wr_standalone(draw, urls, title) {
+  const list = [...new Set(urls)], mark = url => 'wr-picture-' + list.indexOf(url) + '-end';
+  const [code, ...pics] = await Promise.all([fetch(WR_CARDS_FILE).then(r => { if (!r.ok) throw new Error('The Wrapped file did not load. Reload the page and try again.'); return r.text(); }), ...list.map(u => wr_dataUrl(u, 560))]);
+  const cards = draw(mark).map(({ id, bg, ink, html }) => ({ id, bg, ink, html }));
+  const js = v => JSON.stringify(v).replace(/</g, '\\u003c');
+  const name = title.replace(/[&<>"]/g, '');
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><meta name="theme-color" content="#15110F"><title>' + name + '</title><meta property="og:title" content="' + name + '"><link rel="stylesheet" href="' + WR_FONTS + '"><style>*{box-sizing:border-box;margin:0;padding:0}button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}html,body{height:100%;background:#15110F}body{display:grid;place-items:center;overflow:hidden}#wr-stage{width:min(100vw,56.25vh);width:min(100vw,56.25dvh)}@media(min-width:700px){#wr-stage{border-radius:18px;width:min(94vw,52.8vh)}}</style></head><body><main id="wr-stage" class="wr"></main><script>' + code.replace(/<\/script/gi, '<\\/script') + '<\/script><script>(async function(){var pics=' + js(pics) + ',cards=' + js(cards) + ';cards.forEach(function(c){c.html=c.html.replace(/wr-picture-(\\d+)-end/g,function(m,n){return pics[n];});});var css=document.createElement("style");css.textContent=NCBLWrapped.CSS;document.head.appendChild(css);try{await Promise.race([Promise.all([document.fonts.load("400 20px \\"Dela Gothic One\\""),document.fonts.load("500 20px Archivo")]),new Promise(function(ok){setTimeout(ok,4000);})]);}catch(e){}var show=NCBLWrapped.play(document.getElementById("wr-stage"),cards,function(){});addEventListener("keydown",function(e){if(e.key==="ArrowRight")show.next();if(e.key==="ArrowLeft")show.back();});})();<\/script></body></html>';
+}
+
+// Saves the page the same way the other report links are saved, and gives back its web address.
+async function wr_upload(html, player, year) {
+  let res;
+  try {
+    res = await fetch('https://ncblast-data.danny61734.workers.dev/report-link', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ filename: rg_buildFileStem(player, year) + '-Wrapped.html', html, slug: rg_buildLinkSlug(player, year + ' Wrapped') })
+    });
+  } catch (e) { throw new Error('Could not reach the data server. Check your connection and try again.'); }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.url) throw new Error('Could not create the link: ' + (data.error || 'server error ' + res.status));
+  return data.url;
+}
+
+function WrShow({ story, year, parts }) {
+  const W = window.NCBLWrapped, box = React.useRef(null), show = React.useRef(null);
+  const [pics, setPics] = React.useState(null);
+  const [at, setAt] = React.useState({ i: 0, n: 1, rule: '' });
+  const [linking, setLinking] = React.useState(false);
+  const [msg, setMsg] = React.useState('');
+  // Draws the slides. src turns a picture's address into what the slide should point at.
+  const draw = (got, src) => W.cards(story, { year, logo: src(WR_LOGO), cover: '<img src="' + src(WR_COVER) + '" alt="Pegasus Blast">', parts: c => parts(c).tiles, pic: (kind, name) => { const u = got(kind, name); return u ? src(u) : ''; } });
+  const id = (kind, name) => (kind === 'ratchet' || kind === 'bit' ? kind : 'blade') + '|' + name;
+  React.useEffect(() => {
+    let live = true;
+    const need = new Map();
+    draw((kind, name) => { need.set(id(kind, name), [name, kind]); return ''; }, u => u);   // a first pass only to list the pictures
+    Promise.all([wr_fonts(), ...[...need].map(async ([key, [name, kind]]) => [key, name, await cd_picture(name, kind).catch(() => null)])]).then(([, ...list]) => {
+      if (live) setPics({ got: Object.fromEntries(list.filter(x => x[2]).map(x => [x[0], x[2]])), missing: list.filter(x => !x[2]).map(x => x[1]) });
+    });
+    return () => { live = false; };
+  }, []);
+  const got = (kind, name) => pics.got[id(kind, name)];
+  React.useEffect(() => {
+    if (!pics) return;
+    show.current = W.play(box.current, draw(got, u => u), (c, i, n) => setAt({ i, n, rule: c.rule }));
+    return () => show.current.stop();
+  }, [pics]);
+  async function share() {
+    setLinking(true); setMsg('');
+    try {
+      const page = await wr_standalone(mark => draw(got, mark), [WR_LOGO, WR_COVER, ...Object.values(pics.got)], story.name + ' - ' + year + ' Wrapped');
+      const url = await wr_upload(page, story.name, year);
+      document.body.appendChild(document.getElementById('rg-link-overlay'));   // it starts inside the Player Report tab, which is hidden from here
+      rg_showLinkOverlay([{ player: story.name, url }]);
+    } catch (err) { console.error('Wrapped link failed:', err); setMsg(err.message); }
+    setLinking(false);
+  }
+  if (!pics) return <p className="wr-note">Loading part pictures…</p>;
+  return (
+    <div className="wr-show">
+      <div className="wr wr-stage" ref={box} role="region" aria-label={year + ' Wrapped for ' + story.name} />
+      <div className="wr-side">
+        <div className="wr-row" style={{ marginTop: 0 }}>
+          <button className="wr-btn" type="button" disabled={at.i === 0} onClick={() => show.current.back()}>Back</button>
+          <button className="wr-btn" type="button" disabled={at.i === at.n - 1} onClick={() => show.current.next()}>Next</button>
+          <button className="wr-btn" type="button" disabled={linking} onClick={share}>{linking ? 'Uploading…' : '🔗 Get Link'}</button>
+        </div>
+        <p className="wr-note">Get Link makes a page to send to the player. It keeps the numbers from the moment you make it.</p>
+        {msg && <p className="wr-note wr-bad" role="alert">{msg}</p>}
+        {pics.missing.length > 0 && <p className="wr-note">No picture found for {pics.missing.join(', ')}, so the name shows instead.</p>}
+        <b>Slide {at.i + 1} of {at.n}: how it is chosen</b>
+        <p className="wr-note">{at.rule}</p>
+        <p className="wr-note">Only staff see this explanation. It is not in the link.</p>
+      </div>
+    </div>
+  );
+}
+
+function WrTab() {
+  const [, redraw] = React.useReducer(n => n + 1, 0);
+  const [rows, setRows] = React.useState(() => window.SHARED_CSV.text ? tr_parseCSV(window.SHARED_CSV.text) : []);
+  const [idx, setIdx] = React.useState(null);
+  const [picked, setPicked] = React.useState('');
+  const [who, setWho] = React.useState('');
+  React.useEffect(() => {
+    window.SHARED_CSV_LISTENERS.push(text => setRows(text ? tr_parseCSV(text) : []));
+    window.NCBLAST_TESTS.onChange(redraw);
+    rg_loadPartsIndex().then(setIdx);
+    const wait = setInterval(() => { if (rg_CHALLONGE_LINKS_LOADED) { clearInterval(wait); redraw(); } }, 500);
+    return () => clearInterval(wait);
+  }, []);
+  const links = rg_CHALLONGE_LINKS, linkMark = Object.keys(links).map(k => k + ((links[k] && links[k].fetchedAt) || '')).join('|');
+  const tests = window.NCBLAST_TESTS.list().join('|');
+  const events = React.useMemo(() => cd_eventList(rows).filter(e => e.first && !CD_SEASON7.leaveOut.test(e.name)), [rows, tests]);
+  const years = React.useMemo(() => [...new Set(events.map(e => wr_year(e.first)))].sort().reverse(), [events]);
+  const year = years.includes(picked) ? picked : years.find(y => events.filter(e => wr_year(e.first) === y).length >= WR_MIN_YEAR) || years[0] || '';
+  const chosen = React.useMemo(() => events.filter(e => wr_year(e.first) === year), [events, year]);
+  const made = React.useMemo(() => {
+    if (!chosen.length || !idx) return null;
+    const names = chosen.map(e => e.name), N = window.NCBLSeason, stats = cd_seasonStats(rows, names, links), parts = wr_partsWith(idx);
+    const Z = N.season(stats, { rows, events: chosen, minEvents: CD_MIN_EVENTS, tools: SR_TOOLS, side: sr_side, short: N.shortEvent, place: (event, key) => cd_finish(event, key, links).place || null });
+    if (!Z.pool.length) return { Z, list: [] };
+    return { Z, parts, story: window.NCBLWrappedStory(Z, { battles: N.battles(rows, names, SR_TOOLS), parts, finish: (event, key) => cd_finish(event, key, links), kinds: N.KINDS }),
+      list: Z.pool.map(k => [k, stats.players.get(k)]).sort((a, b) => a[1].name.localeCompare(b[1].name)) };
+  }, [rows, chosen, idx, linkMark]);
+  const ready = made && made.list.some(x => x[0] === who);
+  const story = React.useMemo(() => {
+    if (!ready) return null;
+    try { return made.story(who); } catch (err) { console.error('Wrapped failed for this player:', err); return null; }
+  }, [made, who, ready]);
+  const head = <React.Fragment><h2>WRAPPED</h2><p className="wr-note">A tap-through recap of one player's year, made to be sent to them as a link.</p></React.Fragment>;
+  if (!rows.length) return <div className="wr-app">{head}<p className="wr-note">Waiting for the battle data. It loads by itself after you sign in.</p></div>;
+  if (!made) return <div className="wr-app">{head}<p className="wr-note">{chosen.length ? 'Counting the year…' : 'There are no events with a date yet.'}</p></div>;
+  return (
+    <div className="wr-app">
+      {head}
+      <div className="wr-row">
+        <label className="wr-field">Year<select className="wr-input" id="wr-year" value={year} onChange={e => setPicked(e.target.value)}>{years.map(y => <option key={y}>{y}</option>)}</select></label>
+        <label className="wr-field">Player<select className="wr-input" id="wr-player" value={ready ? who : ''} onChange={e => setWho(e.target.value)}>
+          <option value="">Choose a player…</option>
+          {made.list.map(([k, p]) => <option key={k} value={k}>{p.name} ({p.events.size} events)</option>)}
+        </select></label>
+      </div>
+      <details className="wr-events">
+        <summary>{chosen.length} events in {year}</summary>
+        <p className="wr-note">{chosen.map(e => e.name + ' (' + cd_date(e.first) + ')').join(', ')}. Events marked as tests and Sunset #11 are left out.</p>
+      </details>
+      <p className="wr-note">{made.list.length} players have {CD_MIN_EVENTS} or more events in {year}, which is what a Wrapped needs.</p>
+      {ready && !story && <p className="wr-note wr-bad" role="alert">This player's Wrapped could not be made. Send Claude the player's name to look into it.</p>}
+      {story && <WrShow key={year + who + linkMark + rows.length} story={story} year={year} parts={made.parts} />}
+    </div>
+  );
+}
+
+// Drawn the first time the tab is opened, so the other tabs do not wait for it.
+let wr_root = null;
+document.querySelector('.shell-tab[data-tool="wrapped"]').addEventListener('click', () => {
+  if (wr_root) return;
+  const el = document.getElementById('wr-root');
+  if (!window.NCBLSeason || !window.NCBLWrapped || !window.NCBLWrappedStory) { el.textContent = 'The Wrapped files did not load. Reload the page to try again.'; return; }
+  const css = document.createElement('style'); css.textContent = window.NCBLWrapped.CSS; document.head.appendChild(css);
+  wr_root = ReactDOM.createRoot(el);
+  wr_root.render(<WrTab />);
 });
 </script>
 

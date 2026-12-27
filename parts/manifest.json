@@ -2413,6 +2413,30 @@
    "main": "wiki/zap.webp",
    "colors": [],
    "wikiChecked": "2026-12-12"
+  },
+  "gloryvalkyrie": {
+   "name": "Glory Valkyrie",
+   "main": "wiki/glory-valkyrie.webp",
+   "colors": [],
+   "wikiChecked": "2026-12-27"
+  },
+  "hellsnether": {
+   "name": "Hells Nether",
+   "main": "wiki/hells-nether.webp",
+   "colors": [],
+   "wikiChecked": "2026-12-27"
+  },
+  "lowpoint": {
+   "name": "Low Point",
+   "main": "wiki/low-point.webp",
+   "colors": [],
+   "wikiChecked": "2026-12-27"
+  },
+  "lusterdragoon": {
+   "name": "Luster Dragoon",
+   "main": "wiki/luster-dragoon.webp",
+   "colors": [],
+   "wikiChecked": "2026-12-27"
   }
  },
  "bgVersion": 1
