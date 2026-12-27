@@ -1,4 +1,4 @@
-/* YEAR WRAPPED, part 2: draws the cards from a story (wrapped-story.js) and runs the tapping.
+/* NCBLAST RESHOOT (called Wrapped until 2026-12-27; the code keeps the old name), part 2: draws the cards from a story (wrapped-story.js) and runs the tapping.
    Sizes are in cqw (hundredths of the card's width), so a card looks the same on any screen. */
 (function (root) {
   const INK = '#15110F', RED = '#FF3B2B', YEL = '#FFD02B', BLU = '#2A3CF5', PNK = '#FF9ACB', MNT = '#27D3A0', WHT = '#FFFFFF';
@@ -41,7 +41,7 @@
     const list = [], add = (id, bg, html, rule) => list.push({ id, bg, ink: lightText(bg) ? WHT : INK, html, rule });
     const main = lead(s.guess.answer), G = s.guess, D = s.day, C = s.match, P = s.people, T = s.twin, Y = s.style, F = s.finish;
 
-    add('start', INK, `<div class="burst"></div>${rings(45, 74, WHT)}<h2 class="fit huge">${esc(s.name)}</h2><button class="launch" data-next aria-label="Launch your year"><span class="disc">${o.cover}</span></button><div class="foot"><p class="big">${esc(o.year)} Wrapped</p><p>3, 2, 1...</p></div>`,
+    add('start', INK, `<div class="burst"></div>${rings(45, 74, WHT)}<h2 class="fit huge">${esc(s.name)}</h2><button class="launch" data-next aria-label="Launch your year"><span class="disc">${o.cover}</span></button><div class="foot"><p class="big">${esc(o.year)} NCBLAST Reshoot</p><p>3, 2, 1...</p></div>`,
       'Pegasus Blast is the cover blade for every player, so the first card gives nothing away.');
 
     const B = s.battles;
@@ -98,7 +98,7 @@
         'The same five titles and rules as the printable card and the Season Report, but counted over the whole year. So someone can be one title for Season 7 and another for 2026.'); }
 
     const row = (l, x) => `<div><dt>${l}</dt><dd>${name(x)}</dd></div>`;
-    add('share', INK, `<div class="sheet"><header><h2 class="fit">${esc(s.name)}</h2><img src="${esc(o.logo)}" alt="NCBL"></header>${trail(B, 43)}<span class="core">${pic(main.name, main.kind)}</span><dl>${row('Year', many(B.n, 'battle') + ', ' + many(s.events, 'event').replace(' ', '\u00a0'))}${row('Play style', Y ? title(Y.title) : '')}${row('Most used', G.answer)}${row('Signature', f.name)}${row('Best event', D.event)}${M ? row('Rarest moment', M.title) : ''}</dl><p class="tag">${esc(o.year)} Wrapped</p></div>`,
+    add('share', INK, `<div class="sheet"><header><h2 class="fit">${esc(s.name)}</h2><img src="${esc(o.logo)}" alt="NCBL"></header>${trail(B, 43)}<span class="core">${pic(main.name, main.kind)}</span><dl>${row('Year', many(B.n, 'battle') + ', ' + many(s.events, 'event').replace(' ', '\u00a0'))}${row('Play style', Y ? title(Y.title) : '')}${row('Most used', G.answer)}${row('Signature', f.name)}${row('Best event', D.event)}${M ? row('Rarest moment', M.title) : ''}</dl><p class="tag">${esc(o.year)} NCBLAST Reshoot</p></div>`,
       'One picture that sums up the year, made to be saved and posted. The dot pattern is different for every player.');
     return list;
   }

@@ -21,10 +21,10 @@
   <script src="cards/card-art.js?v=2"></script>
   <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
   <script src="season/season-report.js?v=10"></script>
-  <!-- Wrapped tab: what each slide says (wrapped-story.js) and how it is drawn (wrapped-cards.js). The "more" pair adds the slides that open up. -->
+  <!-- NCBLAST Reshoot tab (once called Wrapped): what each slide says (wrapped-story.js) and how it is drawn (wrapped-cards.js). The "more" pair adds the slides that open up. -->
   <script src="wrapped/wrapped-story.js?v=3"></script>
   <script src="wrapped/wrapped-more-story.js?v=1"></script>
-  <script src="wrapped/wrapped-cards.js?v=5"></script>
+  <script src="wrapped/wrapped-cards.js?v=6"></script>
   <script src="wrapped/wrapped-more.js?v=2"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
@@ -2880,7 +2880,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   #tool-season .sr-event span{color:var(--muted);font-size:13px}
   #tool-season .sr-pages{display:flex;flex-direction:column;align-items:center;gap:28px;margin-top:24px;overflow-x:auto}
   #tool-season .sr-page{flex-shrink:0;border-radius:6px}
-  /* Wrapped tab (wr-). The slides themselves are styled in wrapped/wrapped-cards.js under .wr */
+  /* NCBLAST Reshoot tab (wr-, once called Wrapped). The slides themselves are styled in wrapped/wrapped-cards.js under .wr */
   #tool-wrapped .wr-app{padding:24px 32px 48px}
   #tool-wrapped .wr-app>h2{font-family:'Barlow Condensed',sans-serif;font-weight:800;font-size:26px;letter-spacing:.5px}
   #tool-wrapped .wr-note{color:var(--muted);font-size:14px;line-height:1.5;margin-top:6px;max-width:760px}
@@ -2922,7 +2922,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
   <button class="shell-tab" data-tool="podium"><span class="shell-tab-icon">🏅</span> Podium</button>
   <button class="shell-tab" data-tool="cards"><span class="shell-tab-icon">🃏</span> Cards</button>
   <button class="shell-tab" data-tool="season"><span class="shell-tab-icon">📅</span> Season Report</button>
-  <button class="shell-tab" data-tool="wrapped"><span class="shell-tab-icon">🎁</span> Wrapped</button>
+  <button class="shell-tab" data-tool="wrapped"><span class="shell-tab-icon">🎁</span> NCBLAST Reshoot</button>
 </nav>
 
 <div class="shell-data-panel">
@@ -19037,13 +19037,13 @@ document.querySelector('.shell-tab[data-tool="season"]').addEventListener('click
 
 <script type="text/babel">
 // ═══════════════════════════════════════════════════════════════════════════
-// TOOL: WRAPPED (prefix wr_ / Wr / wr-)
+// TOOL: NCBLAST RESHOOT (called Wrapped until 2026-12-27; the code and files keep the old name) (prefix wr_ / Wr / wr-)
 // A tap-through recap of one player's calendar year. wrapped/wrapped-story.js works out what each slide says and
 // wrapped/wrapped-cards.js draws them. wrapped-more-story.js and wrapped-more.js add the slides that open up. The counting is the Season Report's (NCBLSeason) and the Cards tab's
 // (cd_seasonStats), run over every event of the year instead of one season.
 // ═══════════════════════════════════════════════════════════════════════════
 const WR_FONTS = 'https://fonts.googleapis.com/css2?family=Archivo:wght@100..900&family=Dela+Gothic+One&display=swap';
-const WR_CARDS_FILE = 'wrapped/wrapped-cards.js?v=5', WR_MORE_FILE = 'wrapped/wrapped-more.js?v=2';
+const WR_CARDS_FILE = 'wrapped/wrapped-cards.js?v=6', WR_MORE_FILE = 'wrapped/wrapped-more.js?v=2';
 const WR_COVER = 'wrapped/pegasus-blast.webp', WR_LOGO = 'parts/ncbl-logo.png';
 const WR_MIN_YEAR = 10;   // the tab opens on the newest year with this many events, so January still shows the year that just ended
 
@@ -19092,7 +19092,7 @@ async function wr_dataUrl(url, size) {
 // parts: combo -> tiles. pics: picture name ("blade|Wizard Rod") -> address.
 async function wr_standalone(story, year, parts, pics, title) {
   const urls = [...new Set([WR_LOGO, WR_COVER, ...Object.values(pics)])];
-  const file = f => fetch(f).then(r => { if (!r.ok) throw new Error('The Wrapped files did not load. Reload the page and try again.'); return r.text(); });
+  const file = f => fetch(f).then(r => { if (!r.ok) throw new Error('The NCBLAST Reshoot files did not load. Reload the page and try again.'); return r.text(); });
   const [cardsCode, moreCode, ...stored] = await Promise.all([file(WR_CARDS_FILE), file(WR_MORE_FILE), ...urls.map(u => wr_dataUrl(u, 560))]);
   const data = { story, year, parts, pics: Object.fromEntries(Object.entries(pics).map(([k, u]) => [k, urls.indexOf(u)])) };
   const js = v => JSON.stringify(v).replace(/</g, '\\u003c');
@@ -19107,7 +19107,7 @@ async function wr_upload(html, player, year) {
   try {
     res = await fetch('https://ncblast-data.danny61734.workers.dev/report-link', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ filename: rg_buildFileStem(player, year) + '-Wrapped.html', html, slug: rg_buildLinkSlug(player, year + ' Wrapped') })
+      body: JSON.stringify({ filename: rg_buildFileStem(player, year) + '-NCBLAST-Reshoot.html', html, slug: rg_buildLinkSlug(player, year + ' NCBLAST Reshoot') })
     });
   } catch (e) { throw new Error('Could not reach the data server. Check your connection and try again.'); }
   const data = await res.json().catch(() => ({}));
@@ -19147,7 +19147,7 @@ function WrShow({ story, year, parts }) {
     setLinking(true); setMsg('');
     try {
       const tiles = {}; draw(got, u => u, tiles);
-      const page = await wr_standalone(story, year, tiles, pics.got, story.name + ' - ' + year + ' Wrapped');
+      const page = await wr_standalone(story, year, tiles, pics.got, story.name + ' - ' + year + ' NCBLAST Reshoot');
       const url = await wr_upload(page, story.name, year);
       document.body.appendChild(document.getElementById('rg-link-overlay'));   // it starts inside the Player Report tab, which is hidden from here
       rg_showLinkOverlay([{ player: story.name, url }]);
@@ -19157,7 +19157,7 @@ function WrShow({ story, year, parts }) {
   if (!pics) return <p className="wr-note">Loading part pictures…</p>;
   return (
     <div className="wr-show">
-      <div className="wr wr-stage" ref={box} role="region" aria-label={year + ' Wrapped for ' + story.name} />
+      <div className="wr wr-stage" ref={box} role="region" aria-label={year + ' NCBLAST Reshoot for ' + story.name} />
       <div className="wr-side">
         <div className="wr-row" style={{ marginTop: 0 }}>
           <button className="wr-btn" type="button" disabled={at.i === 0 && !at.up} onClick={() => show.current.back()}>Back</button>
@@ -19209,7 +19209,7 @@ function WrTab() {
     if (!ready) return null;
     try { return made.story(who); } catch (err) { console.error('Wrapped failed for this player:', err); return null; }
   }, [made, who, ready]);
-  const head = <React.Fragment><h2>WRAPPED</h2><p className="wr-note">A tap-through recap of one player's year, made to be sent to them as a link.</p></React.Fragment>;
+  const head = <React.Fragment><h2>NCBLAST RESHOOT</h2><p className="wr-note">A tap-through recap of one player's year, made to be sent to them as a link.</p></React.Fragment>;
   if (!rows.length) return <div className="wr-app">{head}<p className="wr-note">Waiting for the battle data. It loads by itself after you sign in.</p></div>;
   if (!made) return <div className="wr-app">{head}<p className="wr-note">{chosen.length ? 'Counting the year…' : 'There are no events with a date yet.'}</p></div>;
   return (
@@ -19226,8 +19226,8 @@ function WrTab() {
         <summary>{chosen.length} events in {year}</summary>
         <p className="wr-note">{chosen.map(e => e.name + ' (' + cd_date(e.first) + ')').join(', ')}. Events marked as tests and Sunset #11 are left out.</p>
       </details>
-      <p className="wr-note">{made.list.length} players have {CD_MIN_EVENTS} or more events in {year}, which is what a Wrapped needs.</p>
-      {ready && !story && <p className="wr-note wr-bad" role="alert">This player's Wrapped could not be made. Send Claude the player's name to look into it.</p>}
+      <p className="wr-note">{made.list.length} players have {CD_MIN_EVENTS} or more events in {year}, which is what a Reshoot needs.</p>
+      {ready && !story && <p className="wr-note wr-bad" role="alert">This player's Reshoot could not be made. Send Claude the player's name to look into it.</p>}
       {story && <WrShow key={year + who + linkMark + rows.length} story={story} year={year} parts={made.parts} />}
     </div>
   );
@@ -19238,7 +19238,7 @@ let wr_root = null;
 document.querySelector('.shell-tab[data-tool="wrapped"]').addEventListener('click', () => {
   if (wr_root) return;
   const el = document.getElementById('wr-root');
-  if (!window.NCBLSeason || !window.NCBLWrapped || !window.NCBLWrappedStory || !window.NCBLWrappedMoreStory || !window.NCBLWrapped.more) { el.textContent = 'The Wrapped files did not load. Reload the page to try again.'; return; }
+  if (!window.NCBLSeason || !window.NCBLWrapped || !window.NCBLWrappedStory || !window.NCBLWrappedMoreStory || !window.NCBLWrapped.more) { el.textContent = 'The NCBLAST Reshoot files did not load. Reload the page to try again.'; return; }
   const css = document.createElement('style'); css.textContent = window.NCBLWrapped.CSS; document.head.appendChild(css);
   wr_root = ReactDOM.createRoot(el);
   wr_root.render(<WrTab />);
