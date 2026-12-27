@@ -41,7 +41,7 @@
     const list = [], add = (id, bg, html, rule) => list.push({ id, bg, ink: lightText(bg) ? WHT : INK, html, rule });
     const main = lead(s.guess.answer), G = s.guess, D = s.day, C = s.match, P = s.people, T = s.twin, Y = s.style, F = s.finish;
 
-    add('start', INK, `<div class="burst"></div>${rings(45, 74, WHT)}<h2 class="fit huge">${esc(s.name)}</h2><button class="launch" data-next aria-label="Launch your year"><span class="disc">${o.cover}</span></button><div class="foot"><p class="big">${esc(o.year)} Wrapped</p><p>Tap the blade to launch</p></div>`,
+    add('start', INK, `<div class="burst"></div>${rings(45, 74, WHT)}<h2 class="fit huge">${esc(s.name)}</h2><button class="launch" data-next aria-label="Launch your year"><span class="disc">${o.cover}</span></button><div class="foot"><p class="big">${esc(o.year)} Wrapped</p><p>3, 2, 1...</p></div>`,
       'Pegasus Blast is the cover blade for every player, so the first card gives nothing away.');
 
     const B = s.battles;
@@ -107,8 +107,8 @@
   function play(el, list, onCard) {
     let at = 0, timers = [];
     const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    el.innerHTML = `<div class="bars" aria-hidden="true">${list.map(() => '<i></i>').join('')}</div>${list.map((c, i) => `<section class="card c-${c.id}" data-i="${i}" aria-label="Card ${i + 1} of ${list.length}" style="background:${c.bg};color:${c.ink};--ink:${c.ink};--bg:${c.bg}">${c.html}</section>`).join('')}`;
-    const all = [...el.querySelectorAll('.card')], bars = [...el.querySelectorAll('.bars i')];
+    el.innerHTML = `<div class="bars" aria-hidden="true">${list.map(() => '<i></i>').join('')}</div>${list.map((c, i) => `<section class="card c-${c.id}" data-i="${i}" aria-label="Card ${i + 1} of ${list.length}" style="background:${c.bg};color:${c.ink};--ink:${c.ink};--bg:${c.bg}">${c.html}</section>`).join('')}${list.map((c, i) => (c.more ? `<section class="card more m-${c.id}" data-of="${i}" aria-label="Behind card ${i + 1}" style="background:${c.more.bg};color:${c.more.ink};--ink:${c.more.ink};--bg:${c.more.bg}">${c.more.html}<button class="shut" data-less aria-label="Back to the slide"></button></section>` : '')).join('')}`;
+    const all = [...el.querySelectorAll('.card:not(.more)')], sheets = list.map((c, i) => el.querySelector(`.more[data-of="${i}"]`)), bars = [...el.querySelectorAll('.bars i')];
     const fit = (card) => {
       card.querySelectorAll('.fit').forEach((n) => { n.style.fontSize = ''; let s = parseFloat(getComputedStyle(n).fontSize); while (n.scrollWidth > n.clientWidth + 1 && s > 8) n.style.fontSize = (s -= 1) + 'px'; });
       card.querySelectorAll('.pile').forEach((n) => { let f = 1.15; const k = [...n.children], tall = () => Math.max(...k.map((c) => c.offsetTop + c.offsetHeight)) - Math.min(...k.map((c) => c.offsetTop)); do n.style.setProperty('--f', f -= 0.03); while (tall() > n.clientHeight && f > 0.4); });
@@ -116,13 +116,31 @@
       // Long names and long fight-backs: the headline and the big score shrink until everything is on the card.
       card.querySelectorAll('h2:not(.fit)').forEach((n) => { n.style.fontSize = ''; const full = parseFloat(getComputedStyle(n).fontSize); let s = full; while ((card.scrollHeight > card.clientHeight + 1 || n.scrollWidth > n.clientWidth + 1) && s > full * 0.55) n.style.fontSize = (s -= 1) + 'px'; });
     };
+    let fire = null; const seen = new Set();   // what sets off the card on screen, and the cards that have been opened
+    let up = false;   // is the sheet behind the card on screen open?
+    const later = (f, ms) => timers.push(setTimeout(f, calm ? 0 : ms));
+    // Opens or closes the sheet behind the card on screen. x and y (hundredths of the card) are where it grows from.
+    function open(yes, x = 50, y = 50) {
+      const sheet = sheets[at], more = list[at].more; if (!sheet || up === yes) return;
+      if (yes) { seen.add(at); fit(sheet); sheet.style.setProperty('--x', x + '%'); sheet.style.setProperty('--y', y + '%'); }   // measured before its animations start
+      up = yes; sheet.classList.toggle('on', yes); sheet.inert = !yes; all[at].inert = yes; el.style.setProperty('--bar', yes ? more.ink : list[at].ink);
+      if (yes && more.shown) more.shown(sheet, { later, calm }); if (!yes) { ready(); fit(all[at]); }
+      onCard(list[at], at, list.length, yes);
+    }
+    // Puts a card that opens up back to its starting state and connects whatever opens it.
+    function ready() {
+      const c = list[at], card = all[at]; fire = null; if (!c.more) return;
+      card.classList.remove('go');
+      if (c.id !== 'guess') card.innerHTML = c.html;
+      fire = c.more.wire(card, sheets[at], { open, later, calm, fit: () => fit(card) });
+    }
     function go(i) {
-      timers.forEach(clearTimeout); timers = [];
+      timers.forEach(clearTimeout); timers = []; up = false; sheets.forEach((x) => { if (x) { x.classList.remove('on'); x.inert = true; } });
       at = Math.max(0, Math.min(list.length - 1, i));
       all.forEach((c, n) => { c.classList.toggle('on', n === at); c.inert = n !== at; });
       bars.forEach((b, n) => b.classList.toggle('done', n <= at));
       el.style.setProperty('--bar', list[at].ink);
-      const card = all[at]; fit(card);
+      const card = all[at]; ready(); fit(card);
       const score = card.querySelector('.score');
       if (score && !calm) {   // the match score counts up as each set ends
         const b = score.querySelectorAll('b'), now = [0, 0], show = () => { b[0].textContent = now[0]; b[1].textContent = now[1]; };
@@ -133,20 +151,33 @@
         const a = +n.dataset.from, b = +n.dataset.to, steps = 32; n.textContent = a;
         for (let q = 1; q <= steps; q++) timers.push(setTimeout(() => { n.textContent = Math.round(b + (a - b) * (1 - q / steps) ** 3); }, 500 + q * 40));
       });
-      onCard(list[at], at, list.length);
+      onCard(list[at], at, list.length, false);
     }
+    const launch = () => { const b = all[at].querySelector('[data-next]'); if (b.classList.contains('go')) return; b.classList.add('go'); timers.push(setTimeout(() => go(at + 1), calm ? 0 : 900)); };
+    // Turning the page. A card that has not been opened yet plays its animation first, wherever the click landed (Leaf, 2026-12-27), so nobody misses it.
+    function turn(step) {
+      if (up) return step < 0 ? open(false) : go(at + 1);
+      if (all[at].querySelector('[data-next]')) return launch();
+      if (fire && !seen.has(at)) return fire();
+      go(at + step);
+    }
+    let pressed = false;   // was the sheet open when the finger went down? Letting go after a long press must not turn the page
+    el.onpointerdown = () => { pressed = up; };
     el.onclick = (e) => {
       const pick = e.target.closest('[data-pick]'), start = e.target.closest('[data-next]');
-      if (pick) { const card = pick.closest('.card'); card.classList.add('told'); card.querySelector('.verdict').textContent = pick.dataset.pick === '1' ? 'You know yourself.' : 'Not quite. It was this one.'; return; }
-      if (start) { start.classList.add('go'); timers.push(setTimeout(() => go(at + 1), calm ? 0 : 900)); return; }
-      const r = el.getBoundingClientRect(); go(at + (e.clientX - r.left < r.width * 0.3 ? -1 : 1));
+      if (pick) { const card = pick.closest('.card'); card.classList.add('told'); card.querySelector('.verdict').textContent = pick.dataset.pick === '1' ? 'You know yourself.' : 'Not quite. It was this one.'; fit(card); return; }
+      if (e.target.closest('[data-less]')) return open(false);
+      if (e.target.closest('[data-stay]')) return;   // something on the card that does its own thing
+      if (start) return launch();
+      if (pressed !== up) return;
+      const r = el.getBoundingClientRect(); turn(e.clientX - r.left < r.width * 0.3 ? -1 : 1);   // from an open sheet, left goes back to its card
     };
     go(0);
-    document.fonts.ready.then(() => fit(all[at]));
-    const watch = new ResizeObserver(() => { if (el.clientWidth) fit(all[at]); });   // also runs when a hidden tab is shown again
+    document.fonts.ready.then(() => fit(up ? sheets[at] : all[at]));
+    const watch = new ResizeObserver(() => { if (el.clientWidth) fit(up ? sheets[at] : all[at]); });   // also runs when a hidden tab is shown again
     watch.observe(el);
-    const stop = () => { watch.disconnect(); timers.forEach(clearTimeout); el.onclick = null; };
-    return { stop, next: () => go(at + 1), back: () => go(at - 1), go };
+    const stop = () => { watch.disconnect(); timers.forEach(clearTimeout); el.onclick = el.onpointerdown = null; };
+    return { stop, next: () => (list[at].id === 'guess' && !all[at].classList.contains('told') ? go(at + 1) : turn(1)), back: () => (up ? open(false) : go(at - 1)), go, open };
   }
 
   const CSS = `
@@ -201,5 +232,5 @@
 .wr .c-share.on dl>div{animation:wr-in .45s 1.2s backwards}
 @keyframes wr-side{from{opacity:0;transform:translateX(40cqw)}}@keyframes wr-bar{from{transform:scaleX(0)}}@keyframes wr-ripple{50%{transform:scale(1.07);opacity:.5}}@keyframes wr-drop{from{opacity:0;transform:translateY(-40cqw)}}@keyframes wr-spin{to{transform:rotate(360deg)}}@keyframes wr-pop{from{opacity:0}}@keyframes wr-in{from{opacity:0;transform:translateY(5cqw)}}@keyframes wr-left{from{transform:translate(-70cqw,-20cqw)}}@keyframes wr-right{from{transform:translate(70cqw,20cqw)}}@keyframes wr-slam{from{opacity:0;transform:scale(3)}}@keyframes wr-tape{to{transform:translateX(-50%)}}@keyframes wr-grow{from{transform:scale(0)}}
 @media(prefers-reduced-motion:reduce){.wr *{animation:none!important;transition:none!important}}`;
-  root.NCBLWrapped = { cards, play, CSS };
+  root.NCBLWrapped = { cards, play, CSS, kit, help: { INK, RED, YEL, BLU, PNK, MNT, WHT, DOT, WIN, LOSS, STYLE, lightText, spinsLeft, esc, name, many, pct, title, month, word } };
 })(typeof window !== 'undefined' ? window : globalThis);

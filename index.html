@@ -21,9 +21,11 @@
   <script src="cards/card-art.js?v=2"></script>
   <!-- Season Report tab: the counting and the page design. The tab itself is at the end of this file. -->
   <script src="season/season-report.js?v=10"></script>
-  <!-- Wrapped tab: what each slide says (wrapped-story.js) and how it is drawn (wrapped-cards.js). -->
+  <!-- Wrapped tab: what each slide says (wrapped-story.js) and how it is drawn (wrapped-cards.js). The "more" pair adds the slides that open up. -->
   <script src="wrapped/wrapped-story.js?v=3"></script>
-  <script src="wrapped/wrapped-cards.js?v=3"></script>
+  <script src="wrapped/wrapped-more-story.js?v=1"></script>
+  <script src="wrapped/wrapped-cards.js?v=4"></script>
+  <script src="wrapped/wrapped-more.js?v=1"></script>
   <style>
     /* ══════════════════════════════════════════════════════════════════════
        SHELL STYLES — global to the app shell only (header, nav, data panel).
@@ -19037,11 +19039,11 @@ document.querySelector('.shell-tab[data-tool="season"]').addEventListener('click
 // ═══════════════════════════════════════════════════════════════════════════
 // TOOL: WRAPPED (prefix wr_ / Wr / wr-)
 // A tap-through recap of one player's calendar year. wrapped/wrapped-story.js works out what each slide says and
-// wrapped/wrapped-cards.js draws them. The counting is the Season Report's (NCBLSeason) and the Cards tab's
+// wrapped/wrapped-cards.js draws them. wrapped-more-story.js and wrapped-more.js add the slides that open up. The counting is the Season Report's (NCBLSeason) and the Cards tab's
 // (cd_seasonStats), run over every event of the year instead of one season.
 // ═══════════════════════════════════════════════════════════════════════════
 const WR_FONTS = 'https://fonts.googleapis.com/css2?family=Archivo:wght@100..900&family=Dela+Gothic+One&display=swap';
-const WR_CARDS_FILE = 'wrapped/wrapped-cards.js?v=3';
+const WR_CARDS_FILE = 'wrapped/wrapped-cards.js?v=4', WR_MORE_FILE = 'wrapped/wrapped-more.js?v=1';
 const WR_COVER = 'wrapped/pegasus-blast.webp', WR_LOGO = 'parts/ncbl-logo.png';
 const WR_MIN_YEAR = 10;   // the tab opens on the newest year with this many events, so January still shows the year that just ended
 
@@ -19085,14 +19087,18 @@ async function wr_dataUrl(url, size) {
   return c.toDataURL('image/webp', 0.86);   // a browser that can't write webp gives a png instead
 }
 
-// The slides as one web page that needs nothing else from the site. Every picture is stored once, and the slides point at it by number.
-async function wr_standalone(draw, urls, title) {
-  const list = [...new Set(urls)], mark = url => 'wr-picture-' + list.indexOf(url) + '-end';
-  const [code, ...pics] = await Promise.all([fetch(WR_CARDS_FILE).then(r => { if (!r.ok) throw new Error('The Wrapped file did not load. Reload the page and try again.'); return r.text(); }), ...list.map(u => wr_dataUrl(u, 560))]);
-  const cards = draw(mark).map(({ id, bg, ink, html }) => ({ id, bg, ink, html }));
+// The slides as one web page that needs nothing else from the site: the two drawing files, the player's numbers and every
+// picture, each stored once. The page draws the slides itself, because the slides that open up need their code with them.
+// parts: combo -> tiles. pics: picture name ("blade|Wizard Rod") -> address.
+async function wr_standalone(story, year, parts, pics, title) {
+  const urls = [...new Set([WR_LOGO, WR_COVER, ...Object.values(pics)])];
+  const file = f => fetch(f).then(r => { if (!r.ok) throw new Error('The Wrapped files did not load. Reload the page and try again.'); return r.text(); });
+  const [cardsCode, moreCode, ...stored] = await Promise.all([file(WR_CARDS_FILE), file(WR_MORE_FILE), ...urls.map(u => wr_dataUrl(u, 560))]);
+  const data = { story, year, parts, pics: Object.fromEntries(Object.entries(pics).map(([k, u]) => [k, urls.indexOf(u)])) };
   const js = v => JSON.stringify(v).replace(/</g, '\\u003c');
+  const code = c => '<script>' + c.replace(/<\/script/gi, '<\\/script') + '<\/script>';
   const name = title.replace(/[&<>"]/g, '');
-  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><meta name="theme-color" content="#15110F"><title>' + name + '</title><meta property="og:title" content="' + name + '"><link rel="stylesheet" href="' + WR_FONTS + '"><style>*{box-sizing:border-box;margin:0;padding:0}button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}html,body{height:100%;background:#15110F}body{display:grid;place-items:center;overflow:hidden}#wr-stage{width:min(100vw,56.25vh);width:min(100vw,56.25dvh)}@media(min-width:700px){#wr-stage{border-radius:18px;width:min(94vw,52.8vh)}}</style></head><body><main id="wr-stage" class="wr"></main><script>' + code.replace(/<\/script/gi, '<\\/script') + '<\/script><script>(async function(){var pics=' + js(pics) + ',cards=' + js(cards) + ';cards.forEach(function(c){c.html=c.html.replace(/wr-picture-(\\d+)-end/g,function(m,n){return pics[n];});});var css=document.createElement("style");css.textContent=NCBLWrapped.CSS;document.head.appendChild(css);try{await Promise.race([Promise.all([document.fonts.load("400 20px \\"Dela Gothic One\\""),document.fonts.load("500 20px Archivo")]),new Promise(function(ok){setTimeout(ok,4000);})]);}catch(e){}var show=NCBLWrapped.play(document.getElementById("wr-stage"),cards,function(){});addEventListener("keydown",function(e){if(e.key==="ArrowRight")show.next();if(e.key==="ArrowLeft")show.back();});})();<\/script></body></html>';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex"><meta name="theme-color" content="#15110F"><title>' + name + '</title><meta property="og:title" content="' + name + '"><link rel="stylesheet" href="' + WR_FONTS + '"><style>*{box-sizing:border-box;margin:0;padding:0}button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}html,body{height:100%;background:#15110F}body{display:grid;place-items:center;overflow:hidden}#wr-stage{width:min(100vw,56.25vh);width:min(100vw,56.25dvh)}@media(min-width:700px){#wr-stage{border-radius:18px;width:min(94vw,52.8vh)}}</style></head><body><main id="wr-stage" class="wr"></main>' + code(cardsCode) + code(moreCode) + '<script>(async function(){var D=' + js(data) + ',P=' + js(stored) + ';var o={year:D.year,logo:P[0],cover:"<img src=\\""+P[1]+"\\" alt=\\"Pegasus Blast\\">",parts:function(c){return D.parts[c]||[{kind:"blade",name:c}];},pic:function(k,n){var i=D.pics[(k==="ratchet"||k==="bit"?k:"blade")+"|"+n];return i===undefined?"":P[i];}};var css=document.createElement("style");css.textContent=NCBLWrapped.CSS;document.head.appendChild(css);try{await Promise.race([Promise.all([document.fonts.load("400 20px \\"Dela Gothic One\\""),document.fonts.load("500 20px Archivo")]),new Promise(function(ok){setTimeout(ok,4000);})]);}catch(e){}var cards=NCBLWrapped.more(NCBLWrapped.cards(D.story,o),D.story,o);var show=NCBLWrapped.play(document.getElementById("wr-stage"),cards,function(){});addEventListener("keydown",function(e){if(e.key==="ArrowRight")show.next();if(e.key==="ArrowLeft")show.back();});})();<\/script></body></html>';
 }
 
 // Saves the page the same way the other report links are saved, and gives back its web address.
@@ -19112,11 +19118,15 @@ async function wr_upload(html, player, year) {
 function WrShow({ story, year, parts }) {
   const W = window.NCBLWrapped, box = React.useRef(null), show = React.useRef(null);
   const [pics, setPics] = React.useState(null);
-  const [at, setAt] = React.useState({ i: 0, n: 1, rule: '' });
+  const [at, setAt] = React.useState({ i: 0, n: 1, rule: '', up: false });
   const [linking, setLinking] = React.useState(false);
   const [msg, setMsg] = React.useState('');
   // Draws the slides. src turns a picture's address into what the slide should point at.
-  const draw = (got, src) => W.cards(story, { year, logo: src(WR_LOGO), cover: '<img src="' + src(WR_COVER) + '" alt="Pegasus Blast">', parts: c => parts(c).tiles, pic: (kind, name) => { const u = got(kind, name); return u ? src(u) : ''; } });
+  // tiles (optional) collects the parts of every combo the slides ask about, for Get Link.
+  const draw = (got, src, tiles = {}) => {
+    const o = { year, logo: src(WR_LOGO), cover: '<img src="' + src(WR_COVER) + '" alt="Pegasus Blast">', parts: c => (tiles[c] = parts(c).tiles), pic: (kind, name) => { const u = got(kind, name); return u ? src(u) : ''; } };
+    return W.more(W.cards(story, o), story, o);
+  };
   const id = (kind, name) => (kind === 'ratchet' || kind === 'bit' ? kind : 'blade') + '|' + name;
   React.useEffect(() => {
     let live = true;
@@ -19130,13 +19140,14 @@ function WrShow({ story, year, parts }) {
   const got = (kind, name) => pics.got[id(kind, name)];
   React.useEffect(() => {
     if (!pics) return;
-    show.current = W.play(box.current, draw(got, u => u), (c, i, n) => setAt({ i, n, rule: c.rule }));
+    show.current = W.play(box.current, draw(got, u => u), (c, i, n, up) => setAt({ i, n, up, rule: up ? c.more.rule : c.rule }));
     return () => show.current.stop();
   }, [pics]);
   async function share() {
     setLinking(true); setMsg('');
     try {
-      const page = await wr_standalone(mark => draw(got, mark), [WR_LOGO, WR_COVER, ...Object.values(pics.got)], story.name + ' - ' + year + ' Wrapped');
+      const tiles = {}; draw(got, u => u, tiles);
+      const page = await wr_standalone(story, year, tiles, pics.got, story.name + ' - ' + year + ' Wrapped');
       const url = await wr_upload(page, story.name, year);
       document.body.appendChild(document.getElementById('rg-link-overlay'));   // it starts inside the Player Report tab, which is hidden from here
       rg_showLinkOverlay([{ player: story.name, url }]);
@@ -19149,14 +19160,14 @@ function WrShow({ story, year, parts }) {
       <div className="wr wr-stage" ref={box} role="region" aria-label={year + ' Wrapped for ' + story.name} />
       <div className="wr-side">
         <div className="wr-row" style={{ marginTop: 0 }}>
-          <button className="wr-btn" type="button" disabled={at.i === 0} onClick={() => show.current.back()}>Back</button>
+          <button className="wr-btn" type="button" disabled={at.i === 0 && !at.up} onClick={() => show.current.back()}>Back</button>
           <button className="wr-btn" type="button" disabled={at.i === at.n - 1} onClick={() => show.current.next()}>Next</button>
           <button className="wr-btn" type="button" disabled={linking} onClick={share}>{linking ? 'Uploading…' : '🔗 Get Link'}</button>
         </div>
         <p className="wr-note">Get Link makes a page to send to the player. It keeps the numbers from the moment you make it.</p>
         {msg && <p className="wr-note wr-bad" role="alert">{msg}</p>}
         {pics.missing.length > 0 && <p className="wr-note">No picture found for {pics.missing.join(', ')}, so the name shows instead.</p>}
-        <b>Slide {at.i + 1} of {at.n}: how it is chosen</b>
+        <b>Slide {at.i + 1} of {at.n}{at.up ? ', opened' : ''}: how it is chosen</b>
         <p className="wr-note">{at.rule}</p>
         <p className="wr-note">Only staff see this explanation. It is not in the link.</p>
       </div>
@@ -19188,7 +19199,9 @@ function WrTab() {
     const names = chosen.map(e => e.name), N = window.NCBLSeason, stats = cd_seasonStats(rows, names, links), parts = wr_partsWith(idx);
     const Z = N.season(stats, { rows, events: chosen, minEvents: CD_MIN_EVENTS, tools: SR_TOOLS, side: sr_side, short: N.shortEvent, place: (event, key) => cd_finish(event, key, links).place || null });
     if (!Z.pool.length) return { Z, list: [] };
-    return { Z, parts, story: window.NCBLWrappedStory(Z, { battles: N.battles(rows, names, SR_TOOLS), parts, finish: (event, key) => cd_finish(event, key, links), kinds: N.KINDS }),
+    const tools = { battles: N.battles(rows, names, SR_TOOLS), parts, finish: (event, key) => cd_finish(event, key, links), kinds: N.KINDS, styles: CD_STYLES };
+    const slides = window.NCBLWrappedStory(Z, tools), behind = window.NCBLWrappedMoreStory(Z, tools);
+    return { Z, parts, story: key => { const s = slides(key); s.more = behind(key, s); return s; },
       list: Z.pool.map(k => [k, stats.players.get(k)]).sort((a, b) => a[1].name.localeCompare(b[1].name)) };
   }, [rows, chosen, idx, linkMark]);
   const ready = made && made.list.some(x => x[0] === who);
@@ -19225,7 +19238,7 @@ let wr_root = null;
 document.querySelector('.shell-tab[data-tool="wrapped"]').addEventListener('click', () => {
   if (wr_root) return;
   const el = document.getElementById('wr-root');
-  if (!window.NCBLSeason || !window.NCBLWrapped || !window.NCBLWrappedStory) { el.textContent = 'The Wrapped files did not load. Reload the page to try again.'; return; }
+  if (!window.NCBLSeason || !window.NCBLWrapped || !window.NCBLWrappedStory || !window.NCBLWrappedMoreStory || !window.NCBLWrapped.more) { el.textContent = 'The Wrapped files did not load. Reload the page to try again.'; return; }
   const css = document.createElement('style'); css.textContent = window.NCBLWrapped.CSS; document.head.appendChild(css);
   wr_root = ReactDOM.createRoot(el);
   wr_root.render(<WrTab />);
