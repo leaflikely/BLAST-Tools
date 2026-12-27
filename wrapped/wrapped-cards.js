@@ -119,12 +119,20 @@
     let fire = null; const seen = new Set();   // what sets off the card on screen, and the cards that have been opened
     let up = false;   // is the sheet behind the card on screen open?
     const later = (f, ms) => timers.push(setTimeout(f, calm ? 0 : ms));
+    // Nobody should miss an animation (Leaf, 2026-12-27). While a slide is still coming in, a click only speeds it up, and the page can't turn.
+    // Timed steps are empty animations on the slide, so they are counted and sped up together with the real ones.
+    let intro = [], ticks = [], back = false, held = false;   // back: this slide was reached by going back. held: a click is waiting for the slide to finish
+    const tick = (el, f, ms) => { if (calm) return void later(f, 0); const a = el.animate([], { duration: ms }); a.onfinish = f; ticks.push(a); };
+    const arrive = (el) => { held = false; intro = calm ? [] : el.getAnimations({ subtree: true }).filter((a) => a.effect.getComputedTiming().endTime !== Infinity); };
+    const busy = () => { if (up) arrive(sheets[at]); return intro.some((a) => a.playState === 'running'); };   // an open sheet can start new ones along the way
+    const hurry = () => intro.forEach((a) => { if (a.playState === 'running') a.updatePlaybackRate(3); });
+    const quiet = () => { ticks.forEach((a) => a.cancel()); ticks = []; intro = []; held = false; };
     // Opens or closes the sheet behind the card on screen. x and y (hundredths of the card) are where it grows from.
     function open(yes, x = 50, y = 50) {
       const sheet = sheets[at], more = list[at].more; if (!sheet || up === yes) return;
       if (yes) { seen.add(at); fit(sheet); sheet.style.setProperty('--x', x + '%'); sheet.style.setProperty('--y', y + '%'); }   // measured before its animations start
       up = yes; sheet.classList.toggle('on', yes); sheet.inert = !yes; all[at].inert = yes; el.style.setProperty('--bar', yes ? more.ink : list[at].ink);
-      if (yes && more.shown) more.shown(sheet, { later, calm }); if (!yes) { ready(); fit(all[at]); }
+      quiet(); if (yes) { if (more.shown) more.shown(sheet, { later: (f, ms) => tick(sheet, f, ms), calm }); arrive(sheet); } else { ready(); fit(all[at]); }
       onCard(list[at], at, list.length, yes);
     }
     // Puts a card that opens up back to its starting state and connects whatever opens it.
@@ -132,11 +140,11 @@
       const c = list[at], card = all[at]; fire = null; if (!c.more) return;
       card.classList.remove('go');
       if (c.id !== 'guess') card.innerHTML = c.html;
-      fire = c.more.wire(card, sheets[at], { open, later, calm, fit: () => fit(card) });
+      fire = c.more.wire(card, sheets[at], { open, later, calm, fresh: !seen.has(at), fit: () => fit(card) });
     }
     function go(i) {
-      timers.forEach(clearTimeout); timers = []; up = false; sheets.forEach((x) => { if (x) { x.classList.remove('on'); x.inert = true; } });
-      at = Math.max(0, Math.min(list.length - 1, i));
+      timers.forEach(clearTimeout); timers = []; quiet(); up = false; back = i < at; sheets.forEach((x) => { if (x) { x.classList.remove('on'); x.inert = true; } });
+      at = Math.max(0, Math.min(list.length - 1, i)); if (!back) seen.delete(at);   // going forward again plays it again
       all.forEach((c, n) => { c.classList.toggle('on', n === at); c.inert = n !== at; });
       bars.forEach((b, n) => b.classList.toggle('done', n <= at));
       el.style.setProperty('--bar', list[at].ink);
@@ -144,40 +152,49 @@
       const score = card.querySelector('.score');
       if (score && !calm) {   // the match score counts up as each set ends
         const b = score.querySelectorAll('b'), now = [0, 0], show = () => { b[0].textContent = now[0]; b[1].textContent = now[1]; };
-        show(); card.querySelectorAll('.lanes i').forEach((x, n) => { if (x.dataset.end) timers.push(setTimeout(() => { now[x.dataset.end === 'W' ? 0 : 1]++; show(); }, 900 + n * 420)); });
+        show(); card.querySelectorAll('.lanes i').forEach((x, n) => { if (x.dataset.end) tick(card, () => { now[x.dataset.end === 'W' ? 0 : 1]++; show(); }, 900 + n * 420); });
       }
       el.querySelectorAll('[data-to]').forEach((n) => { n.textContent = n.dataset.to; });
       if (!calm) card.querySelectorAll('[data-to]').forEach((n) => {
         const a = +n.dataset.from, b = +n.dataset.to, steps = 32; n.textContent = a;
-        for (let q = 1; q <= steps; q++) timers.push(setTimeout(() => { n.textContent = Math.round(b + (a - b) * (1 - q / steps) ** 3); }, 500 + q * 40));
+        for (let q = 1; q <= steps; q++) tick(card, () => { n.textContent = Math.round(b + (a - b) * (1 - q / steps) ** 3); }, 500 + q * 40);
       });
-      onCard(list[at], at, list.length, false);
+      arrive(card); onCard(list[at], at, list.length, false);
     }
     const launch = () => { const b = all[at].querySelector('[data-next]'); if (b.classList.contains('go')) return; b.classList.add('go'); timers.push(setTimeout(() => go(at + 1), calm ? 0 : 900)); };
-    // Turning the page. A card that has not been opened yet plays its animation first, wherever the click landed (Leaf, 2026-12-27), so nobody misses it.
+    // Turning the page. A card that has not been opened yet plays its animation first, wherever the click landed, and nothing turns until it has finished.
     function turn(step) {
-      if (up) return step < 0 ? open(false) : go(at + 1);
+      if (up) return busy() ? hurry() : step < 0 ? open(false) : go(at + 1);
       if (all[at].querySelector('[data-next]')) return launch();
-      if (fire && !seen.has(at)) return fire();
+      if (back && step < 0) return go(at - 1);   // on the way back there is nothing left to miss
+      const act = fire && !seen.has(at) ? fire : null;
+      if (busy()) {
+        hurry(); if (!act || held) return; held = true; const mine = intro;
+        Promise.all(mine.map((a) => a.finished.catch(() => {}))).then(() => { if (mine === intro && held && !up) { held = false; act(); } }); return;
+      }
+      if (act) return act();
       go(at + step);
     }
+    const side = (e) => { const r = el.getBoundingClientRect(); return e.clientX - r.left < r.width * 0.3 ? -1 : 1; };
+    // The things on a slide that can be clicked wait for it to come in too.
+    all.forEach((c) => c.addEventListener('click', (e) => { if (up || !busy() || e.target.closest('[data-pick],[data-next]')) return; e.stopPropagation(); turn(side(e)); }, true));
     let pressed = false;   // was the sheet open when the finger went down? Letting go after a long press must not turn the page
     el.onpointerdown = () => { pressed = up; };
     el.onclick = (e) => {
       const pick = e.target.closest('[data-pick]'), start = e.target.closest('[data-next]');
-      if (pick) { const card = pick.closest('.card'); card.classList.add('told'); card.querySelector('.verdict').textContent = pick.dataset.pick === '1' ? 'You know yourself.' : 'Not quite. It was this one.'; fit(card); return; }
+      if (pick) { const card = pick.closest('.card'); card.classList.add('told'); card.querySelector('.verdict').textContent = pick.dataset.pick === '1' ? 'You know yourself.' : 'Not quite. It was this one.'; fit(card); arrive(card); return; }
       if (e.target.closest('[data-less]')) return open(false);
       if (e.target.closest('[data-stay]')) return;   // something on the card that does its own thing
       if (start) return launch();
       if (pressed !== up) return;
-      const r = el.getBoundingClientRect(); turn(e.clientX - r.left < r.width * 0.3 ? -1 : 1);   // from an open sheet, left goes back to its card
+      turn(side(e));   // from an open sheet, left goes back to its card
     };
     go(0);
     document.fonts.ready.then(() => fit(up ? sheets[at] : all[at]));
     const watch = new ResizeObserver(() => { if (el.clientWidth) fit(up ? sheets[at] : all[at]); });   // also runs when a hidden tab is shown again
     watch.observe(el);
-    const stop = () => { watch.disconnect(); timers.forEach(clearTimeout); el.onclick = el.onpointerdown = null; };
-    return { stop, next: () => (list[at].id === 'guess' && !all[at].classList.contains('told') ? go(at + 1) : turn(1)), back: () => (up ? open(false) : go(at - 1)), go, open };
+    const stop = () => { watch.disconnect(); timers.forEach(clearTimeout); quiet(); el.onclick = el.onpointerdown = null; };
+    return { stop, next: () => turn(1), back: () => (up ? open(false) : go(at - 1)), go, open };
   }
 
   const CSS = `
