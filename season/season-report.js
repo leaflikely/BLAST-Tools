@@ -160,7 +160,7 @@
     xtremes: ['Finishes', 'hit this many Xtremes in a match'], xtremeday: ['Finishes', 'hit this many Xtremes in an event'], overday: ['Finishes', 'hit this many Overs in an event'], burstday: ['Finishes', 'hit this many Bursts in an event'], spinday: ['Finishes', 'hit this many Spins in an event'],
     freeday: ['Finishes', 'won this many by Own Finish in an event'], xtremerun: ['Finishes', 'won with this many Xtremes in a row'], overrun: ['Finishes', 'won with this many Overs in a row'], spinrun: ['Finishes', 'won with this many Spins in a row'],
     mirror: ['Combos', 'won this many blade mirrors in a row'], comborun: ['Combos', 'won this many in a row with one combo'], unbeaten: ['Combos', 'went this far unbeaten with a combo'], variety: ['Combos', 'won with this many combos in an event'],
-    bestday: ['Events', 'had a day this good'], start: ['Events', 'started an event this well'], leap: ['Events', 'improved this much between events'], comebackday: ['Events', 'made this many comebacks in an event'],
+    bestday: ['Events', 'had a day this good'], start: ['Events', 'started an event this well'], comebackday: ['Events', 'made this many comebacks in an event'],
     wireday: ['Events', 'won this many 4–3 sets in an event'], shutday: ['Events', 'won this many 4–0 sets in an event'], sweepday: ['Events', 'won this many matches 2–0 in an event'],
   };
   const KIND_ORDER = Object.keys(KINDS), MAX_SAME = 2;   // a page shows at most two highlights from one category
@@ -171,6 +171,7 @@
 
   // Every moment a player had, each with a size (bigger = rarer). S = { short, name, winRate, regular, place, blade(combo) }.
   // A moment must not depend on who the opponent was (no upsets or paybacks): Leaf does not count those as rare.
+  // Nor may it compare one event's results with another's: Leaf finds those vary too much to be helpful.
   function moments(p, S) {
     const out = [], add = (kind, size, x) => out.push({ kind, size, ...x });
     p.matches.forEach((m) => {
@@ -215,10 +216,6 @@
     const long = [...days.values()].filter((d) => d.n >= MIN_DAY), record = (d) => { const rec = S.record(d.event, p.key) || d; return rec.W > rec.L ? ' Your match record was ' + rec.W + '–' + rec.L + '.' : ''; };
     long.slice().sort((a, b) => b.w / b.n - a.w / a.n || a.ts - b.ts).slice(0, 1).forEach((d) => {
       add('bestday', d.w / d.n, { event: d.event, ts: d.ts, title: 'Your Best Day', text: S.short(d.event) + ', where you won ' + d.w + ' of ' + d.n + ' battles.' + finished(d.event) + record(d) });
-    });
-    long.slice(1).forEach((d, i) => {
-      const was = Math.round(long[i].w / long[i].n * 100), now = Math.round(d.w / d.n * 100);
-      if (now - was >= 12) add('leap', now - was, { event: d.event, ts: d.ts, title: 'Battle Win % Up ' + (now - was) + ' Points', text: 'From ' + was + '% at ' + S.short(long[i].event) + ' to ' + now + '% at ' + S.short(d.event) + '.' });
     });
     days.forEach((d) => {
       const at = S.short(d.event), base = { event: d.event, ts: d.ts }, won = d.log.filter((b) => b.won), done = d.matches.flatMap((m) => m.sets), got = done.filter((s) => s.won);
@@ -288,7 +285,7 @@
     const all = new Map(pool.map((k) => [k, moments(F.get(k), S)])), best = {};
     KIND_ORDER.forEach((kind) => { best[kind] = pool.map((k) => Math.max(0, ...all.get(k).filter((x) => x.kind === kind).map((x) => x.size))); });
     all.forEach((list) => list.forEach((x) => { x.share = best[x.kind].filter((b) => b >= x.size - 1e-9).length / pool.length; }));
-    return { stats, F, S, pool, standing, crowd: crowd(list, opts.side), moments: (k, skip = []) => pickMoments(all.get(k).filter((x) => !skip.includes(x.kind))), events: opts.events, opts };
+    return { stats, F, S, pool, standing, crowd: crowd(list, opts.side), moments: (k) => pickMoments(all.get(k)), events: opts.events, opts };
   }
 
   // Everything one player's pages say, worked out before anything is drawn.
