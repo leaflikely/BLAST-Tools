@@ -1904,8 +1904,12 @@
   },
   "elevate": {
    "name": "Elevate",
-   "main": "wiki/elevate.webp",
+   "main": "wiki/elevate--teal.webp",
    "colors": [
+    {
+     "file": "wiki/elevate.webp",
+     "caption": "Elevate (BX-00, pink)"
+    },
     {
      "file": "wiki/elevate--9bf972b5.webp",
      "caption": "BitElevatePrototype"
