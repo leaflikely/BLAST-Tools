@@ -45,6 +45,9 @@ Never reuse an ID or function name across tools.
 - The NCBLAST database feeds the tools. Old CSV upload and Google Sheets are gone; do not bring them back.
 - The Database tab loads the data and hands it on with `SHARED_CSV_PUBLISH`. Tools listen through
   `window.SHARED_CSV_LISTENERS`. Never add per-tool file upload boxes.
+- Joined names (Database tab > Join Names): `window.NCBLAST_NAMES` swaps names only in the copy the tools
+  get (also Challonge placements/byes and Timing Analysis). Battle records stay as recorded. The list
+  lives behind `/name-links` on the ncblast-db Worker. Names that share an event cannot be joined.
 - Server code (Cloudflare Workers) is NOT in this repository and pushing here does not update it.
   If a change needs Worker code, ask Leaf for the current deployed version.
 

@@ -2506,6 +2506,12 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
     #tool-database .db-m-sample .n { color: var(--teal); }
     #tool-database .db-m-sample .a { color: var(--muted); }
     #tool-database .db-m-more { color: var(--muted); }
+    #tool-database .db-nm-input { background: var(--surface2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; font-size: 13px; }
+    #tool-database #db-nm-search { width: 100%; }
+    #tool-database .db-nm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 8px 0; }
+    #tool-database .db-nm-also { color: var(--muted); font-size: 11px; }
+    #tool-database .db-nm-ok { color: var(--teal); margin: 8px 0; }
+    #tool-database .db-nm-bad { color: var(--danger); margin: 6px 0; line-height: 1.5; }
     #tool-database .db-m-blades { max-height: 190px; overflow-y: auto; border: 1px solid var(--border); border-radius: 8px; margin: 8px 0; }
     #tool-database .db-m-blade { display: flex; align-items: baseline; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--border); cursor: pointer; font-size: 13px; }
     #tool-database .db-m-blade i { margin-left: auto; font-style: normal; font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: var(--muted); }
@@ -2552,6 +2558,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
     #tool-database .db-app.dbt-on .db-layout,
     #tool-database .db-app.dbt-on .db-edit-toggle,
     #tool-database .db-app.dbt-on #db-sanity-btn,
+    #tool-database .db-app.dbt-on #db-names-btn,
     #tool-database .db-app.dbt-on #db-history-btn,
     #tool-database .db-app.dbt-on #db-download-btn { display: none !important; }
     #tool-database .dbt-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
@@ -3386,6 +3393,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
           <span class="db-live" id="db-live">● Connecting…</span>
           <label class="db-check db-edit-toggle"><input type="checkbox" id="db-edit-toggle"> Edit mode</label>
           <button class="db-btn" id="db-sanity-btn" type="button" disabled>Run Sanity Checks</button>
+          <button class="db-btn" id="db-names-btn" type="button" disabled title="Count several names as one player">Join Names</button>
           <button class="db-btn" id="db-history-btn" type="button">History</button>
           <button class="db-btn" id="db-download-btn" type="button" disabled>Download CSV</button>
           <button class="db-btn" id="db-lock-btn" type="button" title="Sign this device out">Lock</button>
@@ -3795,6 +3803,93 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
         fire('exclude');
       },
       onChange: function (fn) { listeners.push(fn); }
+    };
+  })();
+
+  // ═════════════════════════════════════════════════════════════
+  // JOINED NAMES — one person who played under several names (Database tab > Join Names).
+  // The battle records are never changed: names are swapped only in the copy handed to the stats tools.
+  // Spellings that differ only by capitals are also shown as one (the most used spelling wins).
+  // The list is saved in the database (GET/POST /name-links on the database Worker):
+  //   [{ name: 'shown name', also: ['other name', ...] }]
+  // ═════════════════════════════════════════════════════════════
+  window.NCBLAST_NAMES = (function () {
+    let links = [];
+    let joined = new Map();     // lowercase name -> shown name, from the joins
+    let spelled = new Map();    // lowercase name -> most used spelling in the battles
+    const trim = function (s) { return String(s == null ? '' : s).trim(); };
+    const low = function (s) { return trim(s).toLowerCase(); };
+    function find(name) {
+      let k = low(name);
+      if (joined.has(k)) return joined.get(k);
+      // the old Google Sheets time spelling (see DB_NAME_ALIASES) follows its other name into a join
+      if (typeof db_canonName === 'function') {
+        const c = low(db_canonName(trim(name)));
+        if (joined.has(c)) return joined.get(c);
+      }
+      return null;
+    }
+    function resolve(name) {
+      const j = find(name);
+      if (j !== null) return j;
+      return spelled.get(low(name)) || name;
+    }
+    // A Challonge record (placements + byes) with the names swapped. The stored record is not touched.
+    function record(rec) {
+      if (!rec) return rec;
+      const out = Object.assign({}, rec);
+      if (Array.isArray(rec.placements)) {
+        out.placements = rec.placements.map(function (p) { return p && p.name ? Object.assign({}, p, { name: resolve(p.name) }) : p; });
+      }
+      if (rec.byes && typeof rec.byes === 'object') {
+        const byes = {};
+        Object.keys(rec.byes).forEach(function (k) {
+          const n = low(resolve(k));
+          byes[n] = Array.isArray(rec.byes[k]) ? (byes[n] || []).concat(rec.byes[k]) : rec.byes[k];
+        });
+        out.byes = byes;
+      }
+      return out;
+    }
+    return {
+      low: low,
+      resolve: resolve,
+      record: record,
+      // "A vs B" match names
+      match: function (text) {
+        const parts = String(text == null ? '' : text).split(' vs ');
+        return parts.length === 2 ? resolve(parts[0]) + ' vs ' + resolve(parts[1]) : text;
+      },
+      learn: function (rows) {
+        const seen = new Map();
+        rows.forEach(function (r) {
+          [r.p1, r.p2].forEach(function (name) {
+            const n = trim(name);
+            if (!n) return;
+            const k = n.toLowerCase();
+            let m = seen.get(k);
+            if (!m) seen.set(k, m = new Map());
+            m.set(n, (m.get(n) || 0) + 1);
+          });
+        });
+        spelled = new Map();
+        seen.forEach(function (m, k) {
+          spelled.set(k, Array.from(m).sort(function (a, b) { return b[1] - a[1]; })[0][0]);
+        });
+      },
+      list: function () { return links.map(function (g) { return { name: g.name, also: g.also.slice() }; }); },
+      // returns true when the list actually changed
+      setList: function (arr) {
+        const next = (Array.isArray(arr) ? arr : []).filter(function (g) { return g && trim(g.name) && Array.isArray(g.also) && g.also.length; })
+          .map(function (g) { return { name: trim(g.name), also: g.also.map(trim).filter(Boolean) }; });
+        if (JSON.stringify(next) === JSON.stringify(links)) return false;
+        links = next;
+        joined = new Map();
+        links.forEach(function (g) {
+          [g.name].concat(g.also).forEach(function (n) { joined.set(low(n), g.name); });
+        });
+        return true;
+      }
     };
   })();
 
@@ -7445,7 +7540,8 @@ let rg_CURRENT_STEP = 1;
 // once via rg_loadChallongeLinks() and updated whenever this browser saves
 // a new link, so every tournament is only ever fetched from Challonge once,
 // by whoever links it first.
-let rg_CHALLONGE_LINKS = {};
+let rg_CHALLONGE_LINKS = {};   // the same records with joined names swapped in (what the tools read)
+let rg_CHALLONGE_RAW = {};     // exactly as saved
 let rg_CHALLONGE_LINKS_LOADED = false;
 let rg_CHALLONGE_BOX_EDITING = false; // true while the "change link" input is open on Step 2
 // TEMPORARY DEBUG — holds the raw Challonge data from the last fetch, so it
@@ -7504,6 +7600,12 @@ if (window.SHARED_CSV_LISTENERS) {
   }
 }
 
+function rg_applyNameLinks() {
+  const out = {};
+  Object.keys(rg_CHALLONGE_RAW).forEach(t => { out[t] = window.NCBLAST_NAMES.record(rg_CHALLONGE_RAW[t]); });
+  rg_CHALLONGE_LINKS = out;
+}
+
 // ── CHALLONGE LINKS: load the shared record once per page load ─────────────
 // This is a GET against our own Worker (not Challonge itself), so it never
 // counts against Challonge's request limit — it's just reading back
@@ -7512,10 +7614,11 @@ async function rg_loadChallongeLinks() {
   try {
     const res = await fetch(WORKER_URL + '/challonge-links');
     const data = await res.json();
-    rg_CHALLONGE_LINKS = (data && data.links) ? data.links : {};
+    rg_CHALLONGE_RAW = (data && data.links) ? data.links : {};
   } catch (e) {
-    rg_CHALLONGE_LINKS = {};
+    rg_CHALLONGE_RAW = {};
   }
+  rg_applyNameLinks();
   rg_CHALLONGE_LINKS_LOADED = true;
   // Whichever step is on screen right now, refresh it so the "no link yet"
   // notifiers, the Step 2 link box, and the Swiss toggle all reflect what's
@@ -7657,7 +7760,8 @@ async function rg_saveAndFetchChallongeLink() {
     // Save it — in memory now, and on the shared server in the background —
     // so every future visit (this browser or anyone else's) reads it back
     // instantly with no further calls to Challonge for this event.
-    rg_CHALLONGE_LINKS[rg_SELECTED_TOURNAMENT] = { link, placements, swissRounds, byes, fetchedAt: new Date().toISOString() };
+    rg_CHALLONGE_RAW[rg_SELECTED_TOURNAMENT] = { link, placements, swissRounds, byes, fetchedAt: new Date().toISOString() };
+    rg_applyNameLinks();
     rg_CHALLONGE_BOX_EDITING = false;
 
     // TEMPORARY DEBUG — store the raw Challonge data so rg_renderChallongeBox
@@ -10986,6 +11090,8 @@ const db_state = {
   catchingUp: false, // showing the saved copy and waiting for the first check
   cacheTimer: null,
   markMode: false,   // "Mark Tests" is open: the events list shows a checkbox for each event
+  namesAt: 0,        // when the joined names were last asked for
+  namesLoad: null,   // the first request for them, so the tools can wait for it
   markDraft: null    // Set of event names ticked as tests while that mode is open (not saved until Save)
 };
 
@@ -11214,6 +11320,7 @@ function db_dataReady() {
   if (s.event && !s.events.some(e => e.name === s.event)) s.event = '';
   db_buildControls();
   db_applyFilters();
+  db_namesButton();
   document.getElementById('db-download-btn').disabled = false;
   document.getElementById('db-sanity-btn').disabled = false;
   s.sanity = null;
@@ -11288,6 +11395,7 @@ async function db_open() {
   } finally {
     if (!s.loaded) s.started = false;
   }
+  if (s.namesLoad) await s.namesLoad;   // joined names must be in before the tools get the battles
   if (s.loaded && !s.toolsPublished) db_toolsPublish();
 }
 
@@ -11348,6 +11456,7 @@ function db_refreshKeep() {
   s.events = db_buildEvents(s.rows);
   if (s.event && !s.events.some(function (e) { return e.name === s.event; })) s.event = '';
   db_buildControls();
+  db_namesButton();
   s.filtered = db_computeFiltered();
   s.sel = null;
   if (keepSel && keepSel.a && keepSel.f) {
@@ -11464,7 +11573,10 @@ function db_toolsCSV(rows) {
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     lines.push(DB_TOOLS_COLS.map(function (c) {
+      const N = window.NCBLAST_NAMES;
       let v = r[c[1]];
+      if (c[1] === 'p1' || c[1] === 'p2' || c[1] === 'winner') v = N.resolve(v);
+      else if (c[1] === 'match') v = N.match(v);
       if (c[1] === 'p1' && r.p1Priority === true) v = (v || '') + '~P~';
       if (c[1] === 'p2' && r.p1Priority === false) v = (v || '') + '~P~';
       return db_toolsCell(v);
@@ -11481,6 +11593,8 @@ function db_toolsPublish() {
   if (btn) btn.hidden = true;
   s.toolsPublished = true;
   s.toolsStale = false;
+  window.NCBLAST_NAMES.learn(s.rows);
+  rg_applyNameLinks();
   const when = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   window.SHARED_CSV_PUBLISH(db_toolsCSV(s.rows), DB_TOOLS_LABEL,
     '✓ ' + DB_TOOLS_LABEL + ' · ' + db_fmtNum(s.rows.length) + ' battles · loaded ' + when);
@@ -11518,6 +11632,8 @@ async function db_liveTick() {
   try {
     if (s.unlocked && !s.loaded && !s.loading && !s.started) db_open();   // an earlier first load failed: try again
     else if (db_liveActive() || db_toolsCheckDue()) await db_sync();
+    // joins made on another staff device
+    if (s.unlocked && s.loaded && document.visibilityState === 'visible' && Date.now() - s.namesAt >= 60000) await db_loadNames();
   } catch (e) { /* the next turn tries again */ }
   s.ticking = false;
   clearTimeout(s.syncTimer);
@@ -12104,6 +12220,240 @@ async function db_downloadCSV() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// JOIN NAMES — one person who played under several names (see window.NCBLAST_NAMES).
+// Two names that ever appear in the same event cannot be joined: they are two people.
+// ═══════════════════════════════════════════════════════════════════════════
+const DB_NAMES_KEY = 'ncblast_name_links';   // copy kept on this device in case the database can't be reached
+
+function db_forgetNames() {
+  try { localStorage.removeItem(DB_NAMES_KEY); } catch (e) { /* storage blocked */ }
+  window.NCBLAST_NAMES.setList([]);
+}
+
+// Puts a new list to use. After the tools already have data, the "Update tools" button appears.
+function db_useNames(list) {
+  try { localStorage.setItem(DB_NAMES_KEY, JSON.stringify(list)); } catch (e) { /* storage blocked */ }
+  const changed = window.NCBLAST_NAMES.setList(list);
+  db_namesButton();
+  if (changed) db_toolsDataChanged();
+}
+
+async function db_loadNames() {
+  db_state.namesAt = Date.now();
+  try {
+    const d = await db_apiJson('/name-links');
+    db_useNames(d && d.links ? d.links : []);
+  } catch (e) {
+    if (e && e.status === 401) return;
+    try { const saved = JSON.parse(localStorage.getItem(DB_NAMES_KEY) || 'null'); if (saved) window.NCBLAST_NAMES.setList(saved); } catch (e2) { /* nothing saved */ }
+  }
+}
+
+// lowercase name -> { name, events: Set }, from the battles and the Challonge placements and byes
+function db_nameIndex() {
+  const N = window.NCBLAST_NAMES, idx = new Map();
+  const add = function (name, event) {
+    const k = N.low(name);
+    if (!k) return;
+    let e = idx.get(k);
+    if (!e) idx.set(k, e = { spellings: new Map(), events: new Set(), battles: 0 });
+    const n = String(name).trim();
+    e.events.add(String(event).trim());
+    return { e: e, n: n };
+  };
+  db_state.rows.forEach(function (r) {
+    [r.p1, r.p2].forEach(function (name) {
+      const a = add(name, r.event);
+      if (a) { a.e.battles++; a.e.spellings.set(a.n, (a.e.spellings.get(a.n) || 0) + 1); }
+    });
+  });
+  Object.keys(rg_CHALLONGE_RAW).forEach(function (event) {
+    const rec = rg_CHALLONGE_RAW[event] || {};
+    (Array.isArray(rec.placements) ? rec.placements : []).forEach(function (p) { if (p && p.name && idx.has(N.low(p.name))) add(p.name, event); });
+    Object.keys(rec.byes || {}).forEach(function (k) { if (idx.has(k)) add(k, event); });
+  });
+  idx.forEach(function (e, k) {
+    const best = Array.from(e.spellings).sort(function (a, b) { return b[1] - a[1]; })[0];
+    e.name = best ? best[0] : k;
+  });
+  return idx;
+}
+
+// Every pair of these names that shares an event: [{ a, b, events }]
+function db_nameClashes(names, idx) {
+  const N = window.NCBLAST_NAMES, out = [];
+  const keys = Array.from(new Set(names.map(N.low)));
+  for (let i = 0; i < keys.length; i++) {
+    for (let j = i + 1; j < keys.length; j++) {
+      const a = idx.get(keys[i]), b = idx.get(keys[j]);
+      if (!a || !b) continue;
+      const shared = Array.from(a.events).filter(function (ev) { return b.events.has(ev); });
+      if (shared.length) out.push({ a: a.name, b: b.name, events: shared });
+    }
+  }
+  return out;
+}
+
+function db_clashHtml(clashes) {
+  return clashes.map(function (c) {
+    return '<div class="db-nm-bad"><b>' + db_esc(c.a) + '</b> and <b>' + db_esc(c.b) + '</b> both played in ' +
+      db_plural(c.events.length, 'event') + ': ' + db_esc(c.events.slice(0, 5).join(', ')) + (c.events.length > 5 ? ', …' : '') + '</div>';
+  }).join('');
+}
+
+// The button shows a warning when new data has put two joined names into the same event.
+function db_namesButton() {
+  const btn = document.getElementById('db-names-btn');
+  if (!btn) return;
+  btn.disabled = !db_state.loaded;
+  let bad = 0;
+  const groups = window.NCBLAST_NAMES.list();
+  if (db_state.loaded && groups.length) {
+    const idx = db_nameIndex();
+    groups.forEach(function (g) { if (db_nameClashes([g.name].concat(g.also), idx).length) bad++; });
+  }
+  btn.textContent = bad ? 'Join Names ⚠ ' + bad : 'Join Names';
+  btn.title = bad ? 'Some joined names now appear in the same event. Open to check.' : 'Count several names as one player';
+}
+
+function db_openNames() {
+  const N = window.NCBLAST_NAMES;
+  const picked = new Set();   // lowercase names ticked
+  let shown = '';             // the name to show for them
+  let busy = false;
+  db_modal({
+    title: 'Join Names', wide: true,
+    html: '<p class="db-m-p">Tick the names that belong to one person. The stats tools then count them as one player. The battle records are not changed.</p>' +
+      '<input type="text" id="db-nm-search" class="db-nm-input" placeholder="Search names" autocomplete="off">' +
+      '<div class="db-m-blades" id="db-nm-list"></div>' +
+      '<div id="db-nm-pick"></div>' +
+      '<div class="db-h-devtitle">JOINED NAMES</div><div id="db-nm-joined"></div>',
+    buttons: [{ label: 'Close', value: null }],
+    onOpen: function (box) {
+      const $ = function (id) { return box.querySelector('#' + id); };
+      let idx = db_nameIndex();
+
+      // one line per person: each existing join, then every other name
+      const people = function () {
+        const used = new Set(), out = [];
+        N.list().forEach(function (g) {
+          const all = [g.name].concat(g.also);
+          const events = new Set();
+          all.forEach(function (n) { used.add(N.low(n)); const e = idx.get(N.low(n)); if (e) e.events.forEach(function (ev) { events.add(ev); }); });
+          out.push({ key: N.low(g.name), name: g.name, names: all, events: events.size });
+        });
+        idx.forEach(function (e, k) {
+          if (!used.has(k)) out.push({ key: k, name: e.name, names: [e.name], events: e.events.size });
+        });
+        return out.sort(function (a, b) { return a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }); });
+      };
+
+      const drawList = function () {
+        const q = $('db-nm-search').value.trim().toLowerCase();
+        $('db-nm-list').innerHTML = people().filter(function (p) {
+          return picked.has(p.key) || !q || p.names.join('\u0001').toLowerCase().indexOf(q) !== -1;
+        }).map(function (p) {
+          return '<label class="db-m-blade"><input type="checkbox" data-nm="' + db_esc(p.key) + '"' + (picked.has(p.key) ? ' checked' : '') + '>' +
+            '<span>' + db_esc(p.name) + (p.names.length > 1 ? ' <span class="db-nm-also">(joined: ' + db_esc(p.names.slice(1).join(', ')) + ')</span>' : '') + '</span>' +
+            '<i>' + db_plural(p.events, 'event') + '</i></label>';
+        }).join('') || '<div class="db-m-none">No names match.</div>';
+      };
+
+      const chosen = function () { return people().filter(function (p) { return picked.has(p.key); }); };
+
+      const drawPick = function (note) {
+        const sel = chosen();
+        if (sel.length < 2) {
+          $('db-nm-pick').innerHTML = note || '<div class="db-m-p db-nm-also">Tick at least two names.</div>';
+          return;
+        }
+        const names = sel.reduce(function (a, p) { return a.concat(p.names); }, []);
+        const clashes = db_nameClashes(names, idx);
+        if (!names.some(function (n) { return n === shown; })) {
+          shown = sel.slice().sort(function (a, b) { return b.events - a.events; })[0].name;
+        }
+        $('db-nm-pick').innerHTML = clashes.length
+          ? '<div class="db-m-p">These cannot be joined, because they are two different people:</div>' + db_clashHtml(clashes)
+          : '<div class="db-nm-ok">✓ These names never played in the same event.</div>' +
+            '<div class="db-nm-row"><label for="db-nm-shown">Show as</label><select id="db-nm-shown" class="db-nm-input">' +
+            names.map(function (n) { return '<option' + (n === shown ? ' selected' : '') + '>' + db_esc(n) + '</option>'; }).join('') +
+            '</select><button type="button" class="db-btn primary" id="db-nm-join"' + (busy ? ' disabled' : '') + '>Join ' + sel.length + ' names</button></div>' +
+            (note || '');
+      };
+
+      const drawJoined = function () {
+        $('db-nm-joined').innerHTML = N.list().map(function (g, i) {
+          const clashes = db_nameClashes([g.name].concat(g.also), idx);
+          return '<div class="db-h-row"><div class="db-h-main"><div class="db-h-sum"><b>' + db_esc(g.name) + '</b> also counts ' + db_esc(g.also.join(', ')) + '</div>' +
+            (clashes.length ? '<div class="db-nm-bad">⚠ These now share an event. Remove this join if they are two people.</div>' + db_clashHtml(clashes) : '') +
+            '</div><div class="db-h-btns"><button type="button" class="db-btn" data-nmx="' + i + '"' + (busy ? ' disabled' : '') + '>Remove</button></div></div>';
+        }).join('') || '<div class="db-m-none">No names are joined yet.</div>';
+      };
+
+      const draw = function (note) { drawList(); drawPick(note); drawJoined(); };
+
+      // Reads the newest list first, so another device's joins are not overwritten, then saves.
+      const save = async function (change) {
+        if (busy) return;
+        busy = true;
+        draw();
+        let note = '';
+        try {
+          const latest = await db_apiJson('/name-links');
+          const next = change(latest && latest.links ? latest.links : []);
+          if (next) {
+            const res = await db_apiJson('/name-links', { method: 'POST', body: { links: next } });
+            db_useNames(res.links);
+            db_toolsPublish();   // the person just asked for this, so the tools reload now
+            picked.clear();
+            note = '<div class="db-nm-ok">Saved. The stats tools are updated.</div>';
+          }
+        } catch (e) {
+          if (e && e.status === 401) return;   // the lock screen is up
+          note = '<div class="db-nm-bad">' + db_esc(e && e.status === 404
+            ? 'The database Worker does not have the name-joining routes yet.'
+            : 'Could not save: ' + ((e && e.message) || 'unknown error')) + '</div>';
+        }
+        busy = false;
+        draw(note);
+      };
+
+      $('db-nm-search').addEventListener('input', drawList);
+      box.querySelector('#db-modal-body').addEventListener('change', function (e) {
+        const k = e.target.getAttribute('data-nm');
+        if (k !== null) { if (e.target.checked) picked.add(k); else picked.delete(k); drawPick(); }
+        else if (e.target.id === 'db-nm-shown') shown = e.target.value;
+      });
+      box.querySelector('#db-modal-body').addEventListener('click', function (e) {
+        if (e.target.id === 'db-nm-join') {
+          const names = chosen().reduce(function (a, p) { return a.concat(p.names); }, []);
+          const main = shown;
+          save(function (list) {
+            const mine = new Set(names.map(N.low));
+            const all = names.slice();
+            const rest = list.filter(function (g) {
+              const members = [g.name].concat(g.also);
+              if (!members.some(function (n) { return mine.has(N.low(n)); })) return true;
+              members.forEach(function (n) { if (!mine.has(N.low(n))) { mine.add(N.low(n)); all.push(n); } });
+              return false;
+            });
+            if (db_nameClashes(all, idx).length) throw new Error('Some of these names share an event.');
+            return rest.concat([{ name: main, also: all.filter(function (n) { return n !== main; }) }]);
+          });
+          return;
+        }
+        const x = e.target.getAttribute('data-nmx');
+        if (x !== null) {
+          const gone = N.list()[parseInt(x, 10)];
+          if (gone) save(function (list) { return list.filter(function (g) { return N.low(g.name) !== N.low(gone.name); }); });
+        }
+      });
+      draw();
+    }
+  });
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // SANITY CHECKS — the "Run Sanity Checks" button. Looks at the loaded database
 // export and lists anything that looks wrong. It only READS; it never changes data.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -12543,6 +12893,7 @@ async function db_api(path, opts) {
   if (res.status === 401) {
     db_setToken('');
     db_cacheClear();   // the saved copy is private to staff: erase it when this device is signed out
+    db_forgetNames();
     db_showLock('This device was signed out. Enter the password to continue.');
     const err = new Error('Not signed in.');
     err.status = 401;
@@ -12648,6 +12999,7 @@ async function db_submitLogin() {
 function db_afterUnlock() {
   const s = db_state;
   db_loadTests();
+  s.namesLoad = db_loadNames();
   if (s.loaded) { db_cacheSoon(); db_syncNow(); }
   else db_open();
 }
@@ -12671,6 +13023,7 @@ async function db_lockDevice() {
   db_setToken('');
   const s = db_state;
   db_cacheClear();   // erase the copy saved on this device
+  db_forgetNames();
   s.loaded = false; s.started = false; s.cursor = null; s.catchingUp = false;
   s.rows = []; s.filtered = []; s.csvText = ''; s.sel = null; s.undoStack = [];
   db_setStatus('Not loaded yet', '');
@@ -13632,6 +13985,7 @@ function db_initEditing() {
   document.getElementById('db-del-rows').addEventListener('click', db_deleteSelectedRows);
   document.getElementById('db-del-event').addEventListener('click', db_deleteEventRows);
   document.getElementById('db-undo-last').addEventListener('click', db_undoLast);
+  document.getElementById('db-names-btn').addEventListener('click', db_openNames);
   document.getElementById('db-history-btn').addEventListener('click', db_openHistory);
   document.getElementById('db-lock-btn').addEventListener('click', db_lockDevice);
   const ed = document.getElementById('db-g-editor');
@@ -14537,7 +14891,7 @@ const TA_LINK_BEFORE_MS = 10 * 1000;   // a battle row may be stamped up to 10 s
 const TA_LINK_AFTER_MS = 60 * 1000;    // ... or up to 60 s after the last stopwatch line
 
 // Player and event names compared without caring about capitals or stray spaces ("Leaf" and "leaf" are one player).
-function ta_pKey(n) { return db_canonName(String(n === null || n === undefined ? '' : n).trim()).toLowerCase(); }
+function ta_pKey(n) { return db_canonName(window.NCBLAST_NAMES.resolve(String(n === null || n === undefined ? '' : n).trim())).toLowerCase(); }
 function ta_evKey(e) { return String(e === null || e === undefined ? '' : e).trim().toLowerCase(); }
 function ta_pairKey(ev, a, b) { return ta_evKey(ev) + '\u0001' + (a < b ? a + '\u0001' + b : b + '\u0001' + a); }
 
@@ -14612,7 +14966,7 @@ function ta_playerStats(matches, index) {
     names.forEach(function (name, i) {
       const k = keys[i];
       if (!by[k]) {
-        by[k] = { name: name, matches: 0, nTotal: 0, sumTotal: 0, nBattle: 0, sumBattle: 0, linked: 0, launch: 0, priKnown: 0, priHad: 0 };
+        by[k] = { name: window.NCBLAST_NAMES.resolve(name), matches: 0, nTotal: 0, sumTotal: 0, nBattle: 0, sumBattle: 0, linked: 0, launch: 0, priKnown: 0, priHad: 0 };
         order.push(k);
       }
       const p = by[k];
@@ -17149,7 +17503,7 @@ function pgPlayerStats(i) {
   let out = null;
   try {
     if (typeof rg_computeStats === 'function') {
-      const rec = pgLinks && pgLinks[ev];
+      const rec = pgLinks && window.NCBLAST_NAMES.record(pgLinks[ev]);
       const swissN = rec && typeof rec.swissRounds === 'number' ? rec.swissRounds : 5;
       const s = rg_computeStats(pgRows, ev, name, {}, swissN);
       if (s && s.summary && s.summary.totalBattles > 0) {
@@ -17293,7 +17647,7 @@ async function pgLoadLinks() {
 // The top four names by final rank ('' where unknown). When Challonge has two players tied for 3rd
 // (no 3rd place match), the second one listed goes in 4th and tied is true.
 function pgRankedTop(event) {
-  const rec = pgLinks && pgLinks[event];
+  const rec = pgLinks && window.NCBLAST_NAMES.record(pgLinks[event]);
   if (!rec || !Array.isArray(rec.placements)) return null;
   const byRank = {};
   let tied = false;
