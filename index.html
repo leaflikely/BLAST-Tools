@@ -2669,6 +2669,21 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
     #tool-timingstats .ta-note b { color: var(--text); font-weight: 600; }
     #tool-timingstats .ta-note .ta-slow { color: var(--ta-slow); font-weight: 600; }
     #tool-timingstats .ta-note .ta-fast { color: var(--ta-fast); font-weight: 600; }
+    #tool-timingstats .ta-tiles { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    #tool-timingstats .ta-tiles:empty { display: none; }
+    #tool-timingstats .ta-tile { flex: 1 1 150px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+    #tool-timingstats .ta-tile b { display: block; font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 26px; line-height: 1.1; color: #fff; }
+    #tool-timingstats .ta-tile span { font-size: 12px; color: var(--muted); }
+    #tool-timingstats .ta-hcell { font-family: 'IBM Plex Mono', monospace; font-size: 9px; font-weight: 600; letter-spacing: 0.12em; color: var(--muted); padding: 11px 14px !important; white-space: nowrap; }
+    #tool-timingstats .ta-plan { margin-top: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 18px; }
+    #tool-timingstats .ta-plan h3 { font-family: 'Barlow Condensed', sans-serif; font-weight: 800; font-size: 18px; letter-spacing: 0.06em; color: #fff; margin-bottom: 12px; }
+    #tool-timingstats .ta-plan-in { display: flex; gap: 18px; flex-wrap: wrap; margin-bottom: 14px; }
+    #tool-timingstats .ta-plan-in label { font-size: 13px; color: var(--text); display: flex; align-items: center; gap: 8px; }
+    #tool-timingstats .ta-plan-in input { width: 76px; font-family: 'IBM Plex Mono', monospace; font-size: 14px; color: var(--text); background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 7px 8px; outline: none; }
+    #tool-timingstats .ta-plan-in input:focus { border-color: var(--teal); }
+    #tool-timingstats .ta-plan .ta-tiles { margin-bottom: 0; }
+    #tool-timingstats .ta-plan .ta-tile { background: var(--surface2); }
+    #tool-timingstats .ta-plan-warn { margin-top: 10px; font-size: 13px; color: var(--accent); }
     @media (max-width: 900px) {
       #tool-timingstats .ta-app { padding: 16px 14px 48px; }
     }
@@ -3361,6 +3376,7 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
       <div class="ta-subnav" id="ta-subnav">
         <button class="ta-subtab active" type="button" data-ta-module="judges">JUDGE COMPARISON</button>
         <button class="ta-subtab" type="button" data-ta-module="players">PLAYER COMPARISON</button>
+        <button class="ta-subtab" type="button" data-ta-module="rounds">ROUNDS</button>
       </div>
 
       <!-- MODULE: JUDGE COMPARISON -->
@@ -3375,6 +3391,23 @@ box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4) }
         <div class="ta-count" id="ta-player-count"></div>
         <div class="ta-wrap" id="ta-player-wrap"></div>
         <div class="ta-note" id="ta-player-note"></div>
+      </div>
+
+      <!-- MODULE: ROUNDS -->
+      <div class="ta-mod" id="ta-mod-rounds" hidden>
+        <div class="ta-tiles" id="ta-round-tiles"></div>
+        <div class="ta-count" id="ta-round-count"></div>
+        <div class="ta-wrap" id="ta-round-wrap"></div>
+        <div class="ta-note" id="ta-round-note"></div>
+        <div class="ta-plan">
+          <h3>EVENT PLANNER</h3>
+          <div class="ta-plan-in">
+            <label>Players <input type="number" id="ta-plan-players" min="4" max="256" step="1" value="32"></label>
+            <label>Stadiums <input type="number" id="ta-plan-stadiums" min="1" max="40" step="1" value="4"></label>
+            <label>Swiss rounds <input type="number" id="ta-plan-rounds" min="1" max="15" step="1" value="5"></label>
+          </div>
+          <div id="ta-plan-out"></div>
+        </div>
       </div>
 
     </div>
@@ -14478,7 +14511,7 @@ function dbt_init() {
 // device's key and never writes. It re-uses dbt_analyze() above for the per-match math, so the two
 // places can never disagree. It does not touch db_state's battle data or SHARED_CSV_LISTENERS.
 // Layout: a shared event drop-down (default = all events) and a row of module sub-tabs.
-// Modules so far: JUDGE COMPARISON, PLAYER COMPARISON.
+// Modules so far: JUDGE COMPARISON, PLAYER COMPARISON, ROUNDS.
 // ═══════════════════════════════════════════════════════════════════════════
 const TA_NO_JUDGE = '(no judge recorded)';
 
@@ -14634,6 +14667,7 @@ const ta_state = {
   pSortKey: 'total', // player table: which column it is sorted by
   pSortDir: 'asc',   // 'asc' = lowest first (fastest first for the time columns)
   pWait: null,       // timer: re-draw the player table once the battle records have finished loading
+  rWait: null,       // timer: re-draw the Rounds section once battle records and Challonge links have loaded
   evWait: null,      // timer: re-draw the event drop-down once the battle records (which set its order) have loaded
   loadedAt: 0,       // when timing data was last fetched (quick flips between tabs do not re-download)
   loading: false,
@@ -14659,6 +14693,7 @@ function ta_clear() {
   s.events = []; s.cache = {}; s.event = ''; s.loadedAt = 0; s.loading = false; s.error = ''; s.ticket++;
   clearTimeout(s.pWait);
   clearTimeout(s.evWait);
+  clearTimeout(s.rWait);
   ta_setStatus('', '');
   ta_render();
 }
@@ -14796,6 +14831,7 @@ function ta_render() {
   });
   if (s.module === 'judges') ta_renderJudges();
   else if (s.module === 'players') ta_renderPlayers();
+  else if (s.module === 'rounds') ta_renderRounds();
 }
 
 // ── module: JUDGE COMPARISON ───────────────────────────────────────────────
@@ -15122,6 +15158,244 @@ function ta_renderPlayers() {
   note.innerHTML = n;
 }
 
+// ── module: ROUNDS ─────────────────────────────────────────────────────────
+// How long each Swiss round took, and an estimate for a future event.
+// Neither the stopwatch nor the battle records say which round a match was in, so it is worked out:
+//  - a player's 3rd match of the event is their round 3 (a Swiss bye saved from Challonge counts as a match);
+//  - Challonge only starts a round when the one before is over, so a later match is never in an earlier round.
+// The number of Swiss rounds, the player count and the byes come from the Challonge link saved in Player Report;
+// anything after the last Swiss round is top cut. "Stadiums" = the most matches running at the same time.
+// Matches with no stopwatch are filled in from their battle records, and their round is marked "est".
+const TA_RND_SPLIT_MS = 25 * 60 * 1000;   // the same two players with no battle for this long = a new match
+const TA_RND_SETUP_MS = 150 * 1000;       // no stopwatch: the match is taken to start this long before its first battle lands
+const TA_RND_SLACK_MS = 2 * 60 * 1000;    // battles this close to a timed match belong to it
+
+// Pure: one event's stopwatch matches + its battle rows in; every match as { a, b (start/end in ms), p: [key, key], judge, timed } out, oldest first.
+function ta_roundMatches(matches, rows) {
+  const pair = function (p) { return p.slice().sort().join('\u0001'); };
+  let out = matches.map(function (m) {
+    const a = Date.parse(m.startedAt);
+    return { a: a, b: a + (m.total || 0) * 1000, p: [ta_pKey(m.p1), ta_pKey(m.p2)], judge: ta_evKey(m.judge), timed: true, complete: m.complete };
+  }).filter(function (m) { return !isNaN(m.a) && m.p[0] && m.p[1] && m.p[0] !== m.p[1]; });
+  // a stopwatch that was abandoned and started again for the same match: keep only the finished one
+  out = out.filter(function (m) {
+    return m.complete || !out.some(function (o) { return o !== m && o.complete && pair(o.p) === pair(m.p) && Math.abs(o.a - m.a) < TA_RND_SPLIT_MS; });
+  });
+  const open = {}, extra = [];
+  rows.map(function (r) { return { ms: Date.parse(r.ts), r: r }; })
+    .filter(function (x) { return !isNaN(x.ms); })
+    .sort(function (x, y) { return x.ms - y.ms; })
+    .forEach(function (x) {
+      const p = [ta_pKey(x.r.p1), ta_pKey(x.r.p2)];
+      if (!p[0] || !p[1] || p[0] === p[1]) return;
+      const k = pair(p);
+      let c = open[k];
+      if (!c || x.ms - c.b > TA_RND_SPLIT_MS) { c = open[k] = { a: x.ms, b: x.ms, p: p, judge: ta_evKey(x.r.judge), timed: false }; extra.push(c); }
+      c.b = x.ms;
+    });
+  extra.forEach(function (c) {
+    const known = out.some(function (m) { return m.timed && pair(m.p) === pair(c.p) && c.a < m.b + TA_RND_SLACK_MS && c.b > m.a - TA_RND_SLACK_MS; });
+    if (!known) { c.a -= TA_RND_SETUP_MS; out.push(c); }
+  });
+  return out.sort(function (x, y) { return x.a - y.a; });
+}
+
+// Pure: the matches above + the event's saved Challonge record in; its rounds and event figures out (times in seconds).
+// null when the record does not say how many Swiss rounds there were.
+function ta_roundStats(list, rec) {
+  const swiss = rec ? parseInt(rec.swissRounds, 10) : 0;
+  const players = rec && Array.isArray(rec.placements) ? rec.placements.length : 0;
+  if (!(swiss > 0) || !players || !list.length) return null;
+  const byes = {};
+  Object.keys(rec.byes || {}).forEach(function (n) { byes[ta_pKey(n)] = [].concat(rec.byes[n]).map(Number); });
+  const played = {}, groups = {};
+  let now = 1;
+  list.forEach(function (m) {
+    let r = 0;
+    m.p.forEach(function (k) {
+      let n = (played[k] || 0) + 1;
+      while ((byes[k] || []).indexOf(n) >= 0) n++;
+      played[k] = n;
+      r = Math.max(r, n);
+    });
+    now = Math.max(now, Math.min(r, now + 1));   // never back a round, and never past the next one
+    const g = Math.min(now, swiss + 1);          // swiss + 1 = top cut
+    (groups[g] = groups[g] || []).push(m);
+  });
+  const rounds = [];
+  for (let n = 1; n <= swiss + 1; n++) {
+    const ms = groups[n];
+    if (!ms) continue;
+    const a = Math.min.apply(null, ms.map(function (m) { return m.a; })), b = Math.max.apply(null, ms.map(function (m) { return m.b; }));
+    const timed = ms.filter(function (m) { return m.timed && m.complete; });
+    const judges = {};
+    ms.forEach(function (m) { if (m.judge) judges[m.judge] = 1; });
+    rounds.push({
+      n: n, top: n > swiss, a: a, b: b, len: (b - a) / 1000, matches: ms.length,
+      filled: ms.filter(function (m) { return !m.timed; }).length,
+      avg: timed.length ? timed.reduce(function (t, m) { return t + (m.b - m.a) / 1000; }, 0) / timed.length : null,
+      stadiums: Math.max.apply(null, ms.map(function (m) { return ms.filter(function (o) { return o.a <= m.a && o.b > m.a; }).length; })),
+      judges: Object.keys(judges).length, wait: null
+    });
+  }
+  rounds.forEach(function (r, i) { if (rounds[i + 1]) r.wait = Math.max(0, (rounds[i + 1].a - r.b) / 1000); });
+  const sw = rounds.filter(function (r) { return !r.top; }), top = rounds.filter(function (r) { return r.top; })[0] || null;
+  if (!sw.length) return null;
+  const mean = function (f) { return sw.reduce(function (t, r) { return t + f(r); }, 0) / sw.length; };
+  // the stadium count seen in the most rounds (the higher one if tied)
+  const seen = {};
+  sw.forEach(function (r) { seen[r.stadiums] = (seen[r.stadiums] || 0) + 1; });
+  const stadiums = Number(Object.keys(seen).sort(function (x, y) { return seen[y] - seen[x] || y - x; })[0]);
+  return {
+    players: players, swissRounds: swiss, rounds: rounds, swiss: sw, top: top, stadiums: stadiums,
+    judges: mean(function (r) { return r.judges; }), len: mean(function (r) { return r.len; }),
+    full: sw.length === swiss,   // false when whole rounds were never recorded: left out of the averages and the planner
+    swissTotal: sw.length === swiss ? (sw[sw.length - 1].b - sw[0].a) / 1000 : null,
+    load: Math.floor(players / 2) / stadiums   // matches each stadium has to get through in one round
+  };
+}
+
+// Pure: a straight line through the past events, round length = base + perMatch x (matches per stadium).
+// null with fewer than 5 events, or when they were all too alike to draw a line through.
+function ta_planFit(evs) {
+  const line = function (v) {
+    const mx = v.reduce(function (t, e) { return t + e.load; }, 0) / v.length, my = v.reduce(function (t, e) { return t + e.len; }, 0) / v.length;
+    let xy = 0, xx = 0;
+    v.forEach(function (e) { xy += (e.load - mx) * (e.len - my); xx += (e.load - mx) * (e.load - mx); });
+    return xx > 0.05 && xy > 0 ? { base: my - xy / xx * mx, per: xy / xx } : null;
+  };
+  const f = evs.length >= 5 ? line(evs) : null;
+  if (!f) return null;
+  // how far off it is on an event it was not shown
+  const miss = [];
+  evs.forEach(function (e) {
+    const g = line(evs.filter(function (o) { return o !== e; }));
+    if (g) miss.push(Math.abs(g.base + g.per * e.load - e.len));
+  });
+  const waits = [];
+  evs.forEach(function (e) { e.swiss.forEach(function (r, i) { if (i < e.swiss.length - 1 && r.wait !== null) waits.push(r.wait); }); });
+  const avg = function (a) { return a.length ? a.reduce(function (t, x) { return t + x; }, 0) / a.length : 0; };
+  const loads = evs.map(function (e) { return e.load; }), sizes = evs.map(function (e) { return e.players; });
+  return {
+    base: f.base, per: f.per, n: evs.length, miss: avg(miss), wait: avg(waits),
+    judgesPer: avg(evs.map(function (e) { return e.judges / e.stadiums; })),
+    minLoad: Math.min.apply(null, loads), maxLoad: Math.max.apply(null, loads),
+    minPlayers: Math.min.apply(null, sizes), maxPlayers: Math.max.apply(null, sizes)
+  };
+}
+
+function ta_mins(sec) {
+  if (sec === null || sec === undefined || isNaN(sec)) return '—';
+  const m = Math.round(sec / 60), h = Math.floor(m / 60);
+  return h ? h + ' h ' + (m % 60) + ' min' : m + ' min';
+}
+
+function ta_tile(big, small) { return '<div class="ta-tile"><b>' + big + '</b><span>' + small + '</span></div>'; }
+
+// Battle records and Challonge links load by themselves after unlock; the Rounds section needs both.
+function ta_roundsReady() { return !!db_state.loaded && rg_CHALLONGE_LINKS_LOADED; }
+
+// [{ event, st }] for these events; st is null when the event has no usable Challonge record.
+function ta_roundEvents(events) {
+  const rows = {}, links = {};
+  db_state.rows.forEach(function (r) { const k = ta_evKey(r.event); (rows[k] = rows[k] || []).push(r); });
+  Object.keys(rg_CHALLONGE_LINKS).forEach(function (t) { links[ta_evKey(t)] = rg_CHALLONGE_LINKS[t]; });
+  return events.filter(function (e) { return ta_state.cache[e.tournament]; }).map(function (e) {
+    const k = ta_evKey(e.tournament);
+    return { event: e.tournament, st: ta_roundStats(ta_roundMatches(ta_state.cache[e.tournament].matches, rows[k] || []), links[k]) };
+  });
+}
+
+function ta_renderRounds() {
+  const s = ta_state;
+  const wrap = document.getElementById('ta-round-wrap');
+  const tiles = document.getElementById('ta-round-tiles');
+  const count = document.getElementById('ta-round-count');
+  const note = document.getElementById('ta-round-note');
+  if (!wrap) return;
+  tiles.innerHTML = ''; note.innerHTML = ''; count.textContent = '';
+  clearTimeout(s.rWait);
+  ta_renderPlanner();
+  const msg = function (t, bad) { wrap.innerHTML = '<div class="ta-msg' + (bad ? ' ta-bad' : '') + '">' + t + '</div>'; };
+  if (s.error) { msg(db_esc(s.error), true); return; }
+  if (s.loading && !s.loadedAt) { msg('Loading timing data…'); return; }
+  if (!s.events.length) { msg('No match timing has been received yet.'); return; }
+  if (!ta_roundsReady()) {
+    msg('Loading battle records and Challonge links…');
+    s.rWait = setTimeout(function () { if (s.module === 'rounds' && ta_isActive()) ta_renderRounds(); }, 1500);
+    return;
+  }
+  if (!Object.keys(rg_CHALLONGE_LINKS).length) { msg('The saved Challonge links could not be loaded. Refresh the page to try again.', true); return; }
+  const evs = ta_roundEvents(ta_visibleEvents());
+  const good = evs.filter(function (e) { return e.st; }), bad = evs.filter(function (e) { return !e.st; });
+  const needLink = 'Once the bracket is finalized, save its Challonge link in Player Report.';
+  if (!good.length) {
+    msg(s.event ? 'No Swiss round information is saved for this event. ' + needLink : 'No events in this selection have Swiss round information. ' + needLink);
+    return;
+  }
+  const th = function (cols) {
+    return '<table class="ta-table"><thead><tr>' + cols.map(function (c, i) { return '<th class="ta-hcell' + (i ? ' ta-r' : '') + '">' + c + '</th>'; }).join('') + '</tr></thead><tbody>';
+  };
+  const td = function (v, sub) { return '<td class="ta-r"><span class="ta-val">' + v + '</span>' + (sub ? '<div class="ta-sub">' + sub + '</div>' : '') + '</td>'; };
+  const name = function (v, sub) { return '<td><div class="ta-name">' + v + '</div>' + (sub ? '<div class="ta-sub">' + sub + '</div>' : '') + '</td>'; };
+  let filled = 0;
+  good.forEach(function (e) { e.st.rounds.forEach(function (r) { filled += r.filled; }); });
+
+  if (s.event) {
+    const st = good[0].st;
+    tiles.innerHTML = ta_tile(ta_mins(st.len), 'average Swiss round') + ta_tile(ta_mins(st.swissTotal), st.full ? 'all ' + st.swissRounds + ' Swiss rounds, with waits' : 'only ' + st.swiss.length + ' of ' + st.swissRounds + ' Swiss rounds were recorded') +
+      ta_tile(st.top ? ta_mins(st.top.len) : '—', 'top cut');
+    count.textContent = st.players + ' players · ' + st.swissRounds + ' Swiss rounds · ' + st.stadiums + ' stadiums in use';
+    wrap.innerHTML = th(['ROUND', 'ROUND LENGTH', 'MATCHES', 'AVG MATCH', 'STADIUMS IN USE', 'JUDGES', 'WAIT AFTER']) + st.rounds.map(function (r) {
+      return '<tr>' + name(r.top ? 'Top cut' : 'Round ' + r.n, r.filled ? 'est · ' + r.filled + ' without a stopwatch' : '') +
+        td(ta_mins(r.len)) + td(r.matches) + td(dbt_fmt(r.avg)) + td(r.stadiums) + td(r.judges) + td(r.wait === null ? '—' : ta_mins(r.wait)) + '</tr>';
+    }).join('') + '</tbody></table>';
+  } else {
+    const all = [], first = [], later = [];
+    const whole = good.filter(function (e) { return e.st.full; });
+    whole.forEach(function (e) { e.st.swiss.forEach(function (r) { all.push(r.len); (r.n === 1 ? first : later).push(r.len); }); });
+    const avg = function (a) { return a.length ? a.reduce(function (t, x) { return t + x; }, 0) / a.length : null; };
+    tiles.innerHTML = ta_tile(ta_mins(avg(all)), 'average Swiss round') + ta_tile(ta_mins(avg(first)), 'average round 1') + ta_tile(ta_mins(avg(later)), 'average later round');
+    count.textContent = all.length + ' Swiss rounds · ' + whole.length + ' event' + (whole.length === 1 ? '' : 's') + (whole.length < good.length ? ' · events marked “partly recorded” are not in the averages' : '');
+    wrap.innerHTML = th(['EVENT', 'PLAYERS', 'STADIUMS IN USE', 'JUDGES PER ROUND', 'AVG ROUND', 'ALL SWISS', 'TOP CUT']) + good.map(function (e) {
+      const st = e.st;
+      return '<tr>' + name(db_esc(e.event), st.full ? st.swissRounds + ' Swiss rounds' : 'partly recorded · ' + st.swiss.length + ' of ' + st.swissRounds + ' Swiss rounds') + td(st.players) + td(st.stadiums) + td(st.judges.toFixed(1)) +
+        td(ta_mins(st.len)) + td(ta_mins(st.swissTotal)) + td(st.top ? ta_mins(st.top.len) : '—') + '</tr>';
+    }).join('') + '</tbody></table>';
+  }
+  note.innerHTML = '<b>Round length</b> is the first match start to the last match finish. <b>Stadiums in use</b> is the most matches running at once, so a stadium that sat empty is not counted. ' +
+    '<b>Judges</b> is how many different people judged in a round.<br>Rounds are worked out from the order each player\'s matches were played, plus the byes saved from Challonge.' +
+    (filled ? ' ' + db_fmtNum(filled) + ' match' + (filled === 1 ? ' had' : 'es had') + ' no stopwatch, so the times were estimated from battle records.' : '') +
+    (bad.length ? '<br>Left out, with no Swiss round information saved: ' + bad.map(function (e) { return db_esc(e.event); }).join(', ') + '. ' + needLink : '');
+}
+
+// The planner always learns from every event that is not a test, whatever the drop-down says.
+function ta_renderPlanner() {
+  const s = ta_state;
+  const out = document.getElementById('ta-plan-out');
+  if (!out) return;
+  const say = function (t) { out.innerHTML = '<div class="ta-note">' + t + '</div>'; };
+  if (!s.loadedAt || !ta_roundsReady()) { say('Waiting for past events to load…'); return; }
+  const num = function (id) { const v = Number(document.getElementById(id).value); return v >= 1 && v % 1 === 0 ? v : 0; };
+  const players = num('ta-plan-players'), stadiums = num('ta-plan-stadiums'), rounds = num('ta-plan-rounds');
+  if (players < 4 || !stadiums || !rounds) { say('Enter whole numbers: at least 4 players, 1 stadium and 1 round.'); return; }
+  const evs = ta_roundEvents(s.events.filter(function (e) { return !window.NCBLAST_TESTS.isTest(e.tournament); }))
+    .filter(function (e) { return e.st && e.st.full; }).map(function (e) { return e.st; });
+  const f = ta_planFit(evs);
+  if (!f) { say('There are not enough different past events to estimate from yet.'); return; }
+  const load = Math.floor(players / 2) / stadiums;
+  const len = f.base + f.per * load;
+  const warn = [];
+  if (load > f.maxLoad + 0.1) warn.push('That is more matches per stadium than any past event had, so this is a rough guess.');
+  if (load < f.minLoad - 0.1) warn.push('That is fewer matches per stadium than any past event had, so this is a rough guess.');
+  if (players > f.maxPlayers || players < f.minPlayers) warn.push('Past events had ' + f.minPlayers + ' to ' + f.maxPlayers + ' players.');
+  out.innerHTML = '<div class="ta-tiles">' + ta_tile('about ' + ta_mins(len), 'per Swiss round') +
+    ta_tile('about ' + ta_mins(len * rounds + f.wait * (rounds - 1)), 'for all Swiss rounds, with waits') +
+    ta_tile('about ' + Math.max(1, Math.round(f.judgesPer * stadiums)), 'judges, going by past events') + '</div>' +
+    (warn.length ? '<div class="ta-plan-warn">' + warn.join(' ') + '</div>' : '') +
+    '<div class="ta-note">Estimated from ' + f.n + ' past events. On average it is off by about ' + Math.max(1, Math.round(f.miss / 60)) + ' min per round. Top cut is not included.</div>';
+}
+
 function ta_init() {
   const s = ta_state;
   document.getElementById('ta-event').addEventListener('change', function (e) {
@@ -15142,6 +15416,9 @@ function ta_init() {
   document.getElementById('ta-player-wrap').addEventListener('click', function (e) {
     const b = e.target.closest('[data-ta-psort]');
     if (b) ta_playerSortBy(b.getAttribute('data-ta-psort'));
+  });
+  ['ta-plan-players', 'ta-plan-stadiums', 'ta-plan-rounds'].forEach(function (id) {
+    document.getElementById(id).addEventListener('input', ta_renderPlanner);
   });
   document.querySelectorAll('.shell-tab').forEach(function (tab) {
     tab.addEventListener('click', function () {
